@@ -26,14 +26,19 @@ try:
 except ImportError:  # not available on Windows
     pwd = None
 
-SCRIPT_VERSION = "0.2.0"
-TRACKER_DATE = "2026-11-20"
+SCRIPT_VERSION = "0.3.0"
+TRACKER_DATE = "2026-12-04"
 
 VULN = "VULNERABLE"
 SAFE = "not vulnerable"
 MANUAL = "manual check"
 
 ENTRIES = {
+    "PLC2Shell": "CVE-2026-127148",
+    "vBulletin2Shell": "CVE-2026-137330",
+    "USB2Shell": "CVE-2026-98232",
+    "4HTTP2Shell": "GHSA-5x85-g4vc-gq53, no CVE",
+    "Upload2Shell": "CVE-2026-125396, CVE-2026-65640",
     "Ruby2Shell": "CVE-2026-132825",
     "NGINX2Shell": "CVE-2026-123007, CVE-2026-123633, CVE-2026-123634, "
                    "CVE-2026-121810, CVE-2026-113425",
@@ -44,13 +49,15 @@ ENTRIES = {
     "PHP2Shell": "CVE-2026-109618, CVE-2026-109619",
     "Plex2Shell": "CVE-2026-96652, CVE-2026-96654, CVE-2026-96655, CVE-2026-96656",
     "Comment2Shell": "CVE-2026-93485",
+    "Click2Shell": "GHSA-5qf7-2r5p-ppj8, no CVE",
+    "XSS2Shell": "CVE-2026-64638",
     "KindaRails2Shell": "CVE-2026-66066",
     "WP2Shell": "CVE-2026-63030, CVE-2026-60137",
 }
 
-# Where to look for WordPress installs and Rails apps (Gemfile.lock).
+# Where to look for WordPress, vBulletin and Cacti installs and Rails apps (Gemfile.lock).
 SEARCH_ROOTS = ["/var/www", "/srv", "/usr/share/nginx", "/usr/share/wordpress",
-                "/opt", "/home", "/app"]
+                "/usr/share/cacti", "/opt", "/home", "/app"]
 SEARCH_DEPTH = 5
 PRUNE_DIRS = {"node_modules", "wp-content", "vendor", "cache", "tmp", "log",
               "logs", "proc", "sys"}
@@ -307,11 +314,14 @@ def find_runtime(root, kind, names, patterns=(), name_re=None):
 def owning_package(path):
     real = os.path.realpath(path)
     if shutil.which("dpkg-query"):
-        code, out = run(["dpkg-query", "-S", real])
-        if code == 0 and ": " in out:
-            pkg = out.splitlines()[0].split(": ")[0].split(",")[0].strip()
-            ver = output(["dpkg-query", "-W", "-f=${Version}", pkg]).strip()
-            return "dpkg", pkg, "{} {}".format(pkg, ver).strip()
+        # dpkg knows a file by the path its package ships. That is /lib/modules/... for
+        # older kernel packages, which realpath turns into /usr/lib/modules/....
+        for candidate in (real, path) if path != real else (real,):
+            code, out = run(["dpkg-query", "-S", candidate])
+            if code == 0 and ": " in out:
+                pkg = out.splitlines()[0].split(": ")[0].split(",")[0].strip()
+                ver = output(["dpkg-query", "-W", "-f=${Version}", pkg]).strip()
+                return "dpkg", pkg, "{} {}".format(pkg, ver).strip()
     if shutil.which("rpm"):
         code, out = run(["rpm", "-qf", real])
         if code == 0 and out.strip():
@@ -339,8 +349,9 @@ def package_changelog(manager, pkg):
     return ""
 
 
-def distro_check(verdict, detail, path, cves, root=None):
-    if verdict != VULN:
+def distro_check(verdict, detail, path, cves, root=None, marker=""):
+    wanted = re.findall(r"CVE-\d+-\d+", cves)
+    if verdict != VULN or not (wanted or marker):
         return verdict, detail
     if root is not None and not root.host:
         # No package database or changelog is consulted inside a container.
@@ -353,8 +364,12 @@ def distro_check(verdict, detail, path, cves, root=None):
     if not owner:
         return verdict, detail
     manager, pkg, label = owner
-    wanted = re.findall(r"CVE-\d+-\d+", cves)
     changelog = package_changelog(manager, pkg)
+    if marker and marker in changelog:
+        # Debian and Ubuntu record some fixes by patch title only, without the CVE ID.
+        return SAFE, ("The upstream version is in the affected range, but the OS package {} "
+                      "lists the fix in its changelog (\"{}\", distro backport)."
+                      .format(label, marker))
     listed = [cve for cve in wanted if re.search(re.escape(cve) + r"(?!\d)", changelog)]
     missing = [cve for cve in wanted if cve not in listed]
     if wanted and not missing:
@@ -373,6 +388,20 @@ def distro_check(verdict, detail, path, cves, root=None):
                   "changing the upstream version, and this package's changelog couldn't be "
                   "read, so confirm against your distro's advisory for {}."
                   .format(detail, label, cves).strip())
+
+
+def package_version(name):
+    if shutil.which("dpkg-query"):
+        # Require state "ii": a removed package with leftover config still has a version.
+        code, out = run(["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${Version}", name])
+        parts = out.split()
+        if code == 0 and len(parts) == 2 and parts[0] == "ii":
+            return parts[1], "package {} (dpkg)".format(name)
+    if shutil.which("rpm"):
+        code, out = run(["rpm", "-q", "--qf", "%{VERSION}", name])
+        if code == 0 and out.strip() and "not installed" not in out:
+            return out.strip(), "package {} (rpm)".format(name)
+    return None, None
 
 
 class LoopbackRedirects(urllib.request.HTTPRedirectHandler):
@@ -410,7 +439,7 @@ def file_in(root, path):
 def find_apps(root):
     if root.prefix in _APPS:
         return _APPS[root.prefix]
-    wordpress, lockfiles, venvs, seen = [], [], [], set()
+    wordpress, lockfiles, venvs, vbulletin, cacti, seen = [], [], [], [], [], set()
     cut = len(root.prefix)
     for search_root in SEARCH_ROOTS:
         top = resolve_in(root.prefix, search_root)
@@ -429,21 +458,31 @@ def find_apps(root):
                 if file_in(root, os.path.join(inner, name, "pyvenv.cfg")):
                     venvs.append(os.path.join(inner, name))
                     dirnames.remove(name)
+            # A forum or a Cacti often sits in a subfolder of another site, so a find drops
+            # only that program's own folders and the walk goes on.
             if file_in(root, os.path.join(inner, "wp-includes", "version.php")):
                 wordpress.append(inner)
-                dirnames[:] = []
-                continue
+                dirnames[:] = [d for d in dirnames if not d.startswith("wp-")]
             if "Gemfile.lock" in filenames:
                 lockfiles.append(os.path.join(inner, "Gemfile.lock"))
                 dirnames[:] = []
                 continue
+            # vBulletin 5 and 6 keep the version file under core/, older releases at the top.
+            marks = [mark for mark in ("core/includes/class_core.php", "includes/class_core.php")
+                     if file_in(root, os.path.join(inner, mark))]
+            if marks:
+                vbulletin.append((inner, marks[0]))
+                dirnames[:] = [d for d in dirnames if d not in ("core", "includes")]
+            if (file_in(root, os.path.join(inner, "include/cacti_version"))
+                    and file_in(root, os.path.join(inner, "include/global.php"))):
+                cacti.append(inner)
             depth = dirpath.count(os.sep) - base
             if depth >= SEARCH_DEPTH:
                 dirnames[:] = []
             else:
                 dirnames[:] = [d for d in dirnames
                                if d not in PRUNE_DIRS and not d.startswith(".")]
-    _APPS[root.prefix] = (wordpress, lockfiles, venvs)
+    _APPS[root.prefix] = (wordpress, lockfiles, venvs, vbulletin, cacti)
     return _APPS[root.prefix]
 
 
@@ -458,7 +497,7 @@ def read_text(path, limit=5000000):
 # ---------------------------------------------------------------- processes, containers, reading without running
 
 OS_DIRS = ("/usr/bin/", "/usr/sbin/", "/usr/lib", "/bin/", "/sbin/", "/lib")
-TRACKED_LIBS = ("libbrotlidec", "libphp", "mod_php", "libjvm", "libruby")
+TRACKED_LIBS = ("libbrotlidec", "libphp", "mod_php", "libjvm", "libruby", "libgs.so")
 
 
 class Root(object):
@@ -844,11 +883,11 @@ def eval_php(v):
     branch = v[:2]
     if branch in fixes:
         if lt(v, fixes[branch]):
-            return VULN, ("Fixed in PHP {}. Install {} (released 2026-11-19), which also "
-                          "fixes related PHP bugs.".format(vstr(fixes[branch]), vstr(latest[branch])))
+            return VULN, ("Fixed in PHP {}. Install {} (released 2026-11-19), which fixes up "
+                          "to 18 more CVEs.".format(vstr(fixes[branch]), vstr(latest[branch])))
         if lt(v, latest[branch]):
-            return SAFE, ("Consider PHP {} (2026-11-19), which also fixes CVE-2026-115560 "
-                          "and CVE-2026-126714 (not tracked here).".format(vstr(latest[branch])))
+            return SAFE, ("Consider PHP {} (2026-11-19), which fixes up to 18 more CVEs, some "
+                          "rated Critical (not tracked here).".format(vstr(latest[branch])))
         return SAFE, ""
     if vcmp(branch, (8, 5)) > 0:
         return SAFE, ""
@@ -862,28 +901,49 @@ def eval_plex(v):
     return SAFE, ""
 
 
-WP_COMMENT2SHELL_FIXES = {
-    (7, 1): (7, 1, 1), (7, 0): (7, 0, 5), (6, 9): (6, 9, 8), (6, 8): (6, 8, 9),
-    (6, 7): (6, 7, 8), (6, 6): (6, 6, 8), (6, 5): (6, 5, 11), (6, 4): (6, 4, 11),
-    (6, 3): (6, 3, 11), (6, 2): (6, 2, 12), (6, 1): (6, 1, 13), (6, 0): (6, 0, 15),
-    (4, 7): (4, 7, 36),
+def wp_fixes(releases):
+    return {v[:2]: v for v in (vtuple(text) for text in releases.split())}
+
+
+# WordPress security releases that were backported to every branch from 4.7:
+# entry -> (the WordPress CVE if it has one, first affected branch if the advisory gives one,
+# fixed release per branch, note).
+WP_BACKPORTED = {
+    "Comment2Shell": ("CVE-2026-93485", (4, 7), wp_fixes(
+        "7.1.1 7.0.5 6.9.8 6.8.9 6.7.8 6.6.8 6.5.11 6.4.11 6.3.11 6.2.12 6.1.13 6.0.15 5.9.17 "
+        "5.8.16 5.7.18 5.6.20 5.5.21 5.4.22 5.3.24 5.2.27 5.1.25 5.0.28 4.9.32 4.8.31 4.7.36"), ""),
+    "Upload2Shell": ("CVE-2026-65640", None, wp_fixes(
+        "7.0.4 6.9.7 6.8.8 6.7.7 6.6.7 6.5.10 6.4.10 6.3.10 6.2.11 6.1.12 6.0.14 5.9.16 5.8.15 "
+        "5.7.17 5.6.19 5.5.20 5.4.21 5.3.23 5.2.26 5.1.24 5.0.27 4.9.31 4.8.30 4.7.35"),
+        " This is the WordPress side of Upload2Shell: exposure needs Imagick with Ghostscript "
+        "on the server and an account that can upload files (Author or higher)."),
+    "Click2Shell": ("", (4, 8), wp_fixes(
+        "7.1.1 7.0.5 6.9.8 6.8.9 6.7.8 6.6.8 6.5.11 6.4.11 6.3.11 6.2.12 6.1.13 6.0.15 5.9.17 "
+        "5.8.16 5.7.18 5.6.20 5.5.21 5.4.22 5.3.24 5.2.27 5.1.25 5.0.28 4.9.32 4.8.31"),
+        " This closes the WordPress half, the forced theme install; code execution also needs "
+        "a flaw in the installed theme."),
+    "XSS2Shell": ("CVE-2026-64638", None, wp_fixes(
+        "7.0.3 6.9.6 6.8.7 6.7.6 6.6.6 6.5.9 6.4.9 6.3.9 6.2.10 6.1.11 6.0.13 5.9.14 5.8.14 "
+        "5.7.16 5.6.18 5.5.19 5.4.20 5.3.22 5.2.25 5.1.23 5.0.26 4.9.30 4.8.29 4.7.34"), ""),
 }
 
 
-def eval_comment2shell(v):
+def eval_wp_backported(entry, v):
+    _, first, fixes, note = WP_BACKPORTED[entry]
     branch = v[:2]
-    if lt(branch, (4, 7)):
-        return SAFE, ("Older than 4.7, outside the affected range. This branch gets no "
-                      "security updates at all, so upgrading is still advised.")
-    if vcmp(branch, (7, 1)) > 0:
+    if first and lt(branch, first):
+        detail = "Older than {}, outside the affected range.".format(vstr(first))
+        if lt(branch, (4, 7)):
+            detail += " This branch gets no security updates at all, so upgrading is still advised."
+        return SAFE, detail
+    if vcmp(branch, max(fixes)) > 0:
         return SAFE, ""
-    if branch in WP_COMMENT2SHELL_FIXES:
-        fix = WP_COMMENT2SHELL_FIXES[branch]
-        if lt(v, fix):
-            return VULN, "Fixed in WordPress {} (released 2026-09-17).".format(vstr(fix))
-        return SAFE, ""
-    return MANUAL, ("Branch {} is affected. Update to the latest release on this branch; "
-                    "WordPress backported the fix to every branch from 4.7.".format(vstr(branch)))
+    if branch not in fixes:
+        return VULN, ("No fix on this branch, which gets no security updates. Move to a "
+                      "supported release." + note)
+    if lt(v, fixes[branch]):
+        return VULN, "Fixed in WordPress {}.".format(vstr(fixes[branch])) + note
+    return SAFE, ""
 
 
 def eval_wp2shell(v):
@@ -912,6 +972,86 @@ def eval_activestorage(v):
     return MANUAL, ("Rails {}.x is affected only if Active Storage was set up to use "
                     "libvips, which isn't the default. Check "
                     "config.active_storage.variant_processor.".format(v[0]))
+
+
+def eval_vbulletin(v):
+    if lt(v, (6, 2, 2)):
+        return VULN, ("No patch exists for this release. Upgrade to vBulletin 6.2.4 Patch "
+                      "Level 1.")
+    if vcmp(v, (6, 2, 4)) > 0:
+        return SAFE, ""
+    return MANUAL, ("Fixed by Patch Level 1 for vBulletin {}. A patch level keeps the base "
+                    "version, so check by hand that the patch is installed.".format(vstr(v)))
+
+
+def eval_codesys(v):
+    if lt(v, (4, 24, 0, 0)):
+        return VULN, ("CODESYS names 4.24.0.0 as the fixed version for its Linux-based products. "
+                      "It was planned for December 2026, and no release was found on 2026-12-04. "
+                      "Until you can install it, restrict network access to the CODESYS online "
+                      "services.")
+    return SAFE, ""
+
+
+def eval_cacti(v, patched):
+    if vcmp(v, (1, 2, 32)) > 0:
+        return SAFE, ""
+    if patched:
+        return SAFE, ("Carries Cacti's fix for GHSA-5x85-g4vc-gq53, which the version number "
+                      "doesn't show.")
+    return VULN, ("This copy lacks Cacti's fix for GHSA-5x85-g4vc-gq53. The fix is due in "
+                  "release 1.2.32, which wasn't out on 2026-12-04; until then apply Cacti's "
+                  "source patch for 1.2.31. Without a login the chain needs the guest account, "
+                  "so set Guest User to \"No User\" under Console > Configuration > Settings > "
+                  "Authentication.")
+
+
+# The upstream fix for CVE-2026-98232, as distro kernel changelogs list it.
+KERNEL_FIX = "scsi: core: Validate MODE SENSE lengths in scsi_cdl_enable()"
+
+
+# Red Hat's kernels keep the upstream version and count builds instead:
+# base version, fixed build, fixed build of the extended-support stream.
+RHEL_KERNEL_FIXES = {"el9": ((5, 14, 0), (741, 24, 1), (687, 69, 1)),
+                     "el10": ((6, 12, 0), (264, 19, 1), (211, 76, 1))}
+
+
+def eval_usb2shell(v, release):
+    fixes = {(6, 6): (6, 6, 158), (6, 12): (6, 12, 112), (6, 18): (6, 18, 54), (7, 2): (7, 2, 8)}
+    rhel = re.search(r"-(\d+(?:\.\d+)*)\.(el9|el10)(?!\d)", release)
+    if rhel and v == RHEL_KERNEL_FIXES[rhel.group(2)][0]:
+        _, fixed, extended = RHEL_KERNEL_FIXES[rhel.group(2)]
+        build = vtuple(rhel.group(1))
+        if rhel.group(2) == "el9" and "+rt" in release:
+            return SAFE, "Red Hat lists the RHEL 9 real-time kernel as not affected."
+        if not lt(build, fixed) or (build[0] == extended[0] and not lt(build, extended)):
+            return SAFE, ""
+        return VULN, ("Red Hat fixed this in kernel {0}-{1}.{3} (and in {0}-{2}.{3} for the "
+                      "extended-support stream). Install it and reboot.".format(
+                          vstr(v), vstr(fixed), vstr(extended), rhel.group(2)))
+    if v[:2] == (6, 4) and re.search(r"-15\d{4}\.", release):
+        return VULN, ("SUSE lists its 6.4 kernels (SLE 15 SP6 and SP7) as affected. Its fix "
+                      "was still pending on 2026-12-04.")
+    if lt(v, (6, 5)):
+        return SAFE, "Older than Linux 6.5, which predates the bug."
+    branch = v[:2]
+    if branch == (7, 3) and re.search(r"rc\d", release):
+        return MANUAL, "Linux 7.3 release candidates before rc4 are affected. Move to 7.3 or later."
+    if branch in fixes:
+        if lt(v, fixes[branch]):
+            return VULN, "Fixed in Linux {}. Install it and reboot.".format(vstr(fixes[branch]))
+        return SAFE, ""
+    if vcmp(branch, (7, 2)) > 0:
+        return SAFE, ""
+    return VULN, ("Upstream branch with no fix. Move to Linux 6.6.158, 6.12.112, 6.18.54 or "
+                  "7.3, or to your distro's fixed kernel, and reboot.")
+
+
+def eval_ghostscript(v):
+    if lt(v, (10, 8)):
+        return VULN, ("Fixed in Ghostscript 10.08.0. Reachable where a program passes untrusted "
+                      "files to Ghostscript, such as ImageMagick, PHP Imagick or CUPS.")
+    return SAFE, ""
 
 
 # ---------------------------------------------------------------- checks
@@ -1117,8 +1257,9 @@ def check_nginx():
                 if verdict == VULN:
                     verdict = MANUAL
                     detail = ("Bundles nginx core {}, which is in the affected range. OpenResty "
-                              "ships security fixes without changing the core version, so check "
-                              "OpenResty's advisory for {}.".format(vstr(core), ENTRIES[entry]))
+                              "1.31.9.1 moves to the fixed core. Earlier OpenResty security "
+                              "releases keep the core version, so check OpenResty's advisory "
+                              "for {}.".format(vstr(core), ENTRIES[entry]))
             else:
                 verdict, detail = distro_check(verdict, detail, path, ", ".join(applicable), root)
             extra = None
@@ -1193,7 +1334,7 @@ def check_ncentral():
             record("Able2Shell", "N-central", "", url, MANUAL,
                    "An N-central console answered, but its version couldn't be read from "
                    "the login page. Compare the build shown in the console with "
-                   "2026.4.1.39 (2026.4 HF3).")
+                   "2026.4.1.40 (2026.4 HF4).")
             return 1
         return 0
     version = match.group(1)
@@ -1202,15 +1343,16 @@ def check_ncentral():
              "against N-able's guidance.")
     if lt(v, (2026, 4, 1, 26)):
         record("Able2Shell", "N-central", version, url, VULN,
-               "Fixed in N-central 2026.4 HF2 (2026.4.1.26). Install HF3 (2026.4.1.39), "
-               "which builds on it." + stale)
+               "Fixed in N-central 2026.4 HF2 (2026.4.1.26). Install HF4 (2026.4.1.40), "
+               "which replaces it." + stale)
     else:
         record("Able2Shell", "N-central", version, url, SAFE)
     if lt(v, (2026, 4, 1, 39)):
         record("4EverAble2Shell", "N-central", version, url, VULN,
                "Exploitable when the Legacy API is enabled. N-central 2026.4 HF3 "
-               "(2026.4.1.39) removes the Legacy API permanently; until then, make sure "
-               "it is turned off." + stale)
+               "(2026.4.1.39) removes the Legacy API permanently; install HF4 "
+               "(2026.4.1.40), which replaces it, and until then make sure the Legacy "
+               "API is turned off." + stale)
     else:
         record("4EverAble2Shell", "N-central", version, url, SAFE)
     return 1
@@ -1459,18 +1601,7 @@ def check_php():
 
 def check_plex():
     entry = "Plex2Shell"
-    version, location = None, None
-    if shutil.which("dpkg-query"):
-        # Require state "ii": a removed package with leftover config still has a version.
-        code, out = run(["dpkg-query", "-W", "-f=${db:Status-Abbrev} ${Version}",
-                         "plexmediaserver"])
-        parts = out.split()
-        if code == 0 and len(parts) == 2 and parts[0] == "ii":
-            version, location = parts[1], "package plexmediaserver (dpkg)"
-    if not version and shutil.which("rpm"):
-        code, out = run(["rpm", "-q", "--qf", "%{VERSION}", "plexmediaserver"])
-        if code == 0 and out.strip() and "not installed" not in out:
-            version, location = out.strip(), "package plexmediaserver (rpm)"
+    version, location = package_version("plexmediaserver")
     if not version:
         url = "http://127.0.0.1:32400/identity"
         info("Looking for a running Plex Media Server at " + url)
@@ -1503,19 +1634,22 @@ def check_wordpress():
             version = match.group(1) if match else ""
             v = vtuple(version)
             prerelease = re.search(r"alpha|beta|rc", version, re.I)
-            for entry, rule in (("WP2Shell", eval_wp2shell), ("Comment2Shell", eval_comment2shell)):
+            for entry in ["WP2Shell"] + list(WP_BACKPORTED):
                 if not v:
                     record(entry, "WordPress", version, install, MANUAL,
                            "Couldn't read the version.", root)
                     continue
-                verdict, detail = rule(v)
+                if entry == "WP2Shell":
+                    verdict, detail = eval_wp2shell(v)
+                    # CVE-2026-60137 is the only one of the two that applies before 6.9.
+                    cves = "CVE-2026-60137" if lt(v, (6, 9)) else ENTRIES[entry]
+                else:
+                    verdict, detail = eval_wp_backported(entry, v)
+                    cves = WP_BACKPORTED[entry][0]
                 if prerelease and verdict == SAFE:
                     verdict, detail = MANUAL, ("Pre-release build. The version number alone can't "
                                                "show whether it has the fix, so update to a "
                                                "stable release.")
-                cves = ENTRIES[entry]
-                if entry == "WP2Shell" and lt(v, (6, 9)):
-                    cves = "CVE-2026-60137"  # the only one of the two that applies before 6.9
                 verdict, detail = distro_check(verdict, detail, version_file, cves, root)
                 record(entry, "WordPress", version, install, verdict, detail, root)
     return count
@@ -1548,8 +1682,174 @@ def check_rails():
     return count
 
 
+def check_vbulletin():
+    entry = "vBulletin2Shell"
+    count = 0
+    for root in roots():
+        for install, version_file in find_apps(root)[3]:
+            real = file_in(root, os.path.join(install, version_file))
+            match = re.search(r"define\(\s*'FILE_VERSION'\s*,\s*'([^']*)'",
+                              read_text(real) if real else "")
+            if not match:
+                continue  # some other program's class_core.php
+            count += 1
+            v = vtuple(match.group(1))
+            if not v:
+                record(entry, "vBulletin", match.group(1), install, MANUAL,
+                       "Couldn't read the version.", root)
+                continue
+            verdict, detail = eval_vbulletin(v)
+            if verdict == MANUAL and re.search(r"Patch Level [1-9]", match.group(1)):
+                verdict, detail = SAFE, ""
+            elif verdict == SAFE and re.search(r"alpha|beta|rc", match.group(1), re.I):
+                verdict, detail = MANUAL, ("Pre-release build. The version number alone can't "
+                                           "show whether it has the fix, so update to a stable "
+                                           "release.")
+            record(entry, "vBulletin", match.group(1), install, verdict, detail, root)
+    return count
+
+
+def check_cacti():
+    entry = "4HTTP2Shell"
+    count = 0
+    for root in roots():
+        for install in find_apps(root)[4]:
+            count += 1
+            real = file_in(root, install + "/include/cacti_version")
+            version = read_text(real, 100).strip() if real else ""
+            v = vtuple(version)
+            if not v:
+                record(entry, "Cacti", version, install, MANUAL, "Couldn't read the version.", root)
+                continue
+            # The source patch for 1.2.31 and the 1.2.32 development builds keep their
+            # version number, so look for the code the fix adds.
+            functions = file_in(root, install + "/lib/functions.php")
+            code = read_text(functions) if functions else ""
+            patched = (bool(file_in(root, install + "/lib/user_setting_validation.php"))
+                       or "function cacti_user_setting_value_allowed" in code)
+            verdict, detail = eval_cacti(v, patched)
+            if verdict == VULN and not code:
+                verdict, detail = MANUAL, ("Couldn't read lib/functions.php, so the script "
+                                           "can't tell whether Cacti's fix for "
+                                           "GHSA-5x85-g4vc-gq53 is applied.")
+            elif verdict == SAFE and not patched and not re.match(r"\d+(\.\d+)*$", version):
+                verdict, detail = MANUAL, ("Development build. The version number alone can't "
+                                           "show whether it has the fix for "
+                                           "GHSA-5x85-g4vc-gq53.")
+            record(entry, "Cacti", version, install, verdict, detail, root)
+    return count
+
+
+def check_codesys():
+    entry = "PLC2Shell"
+    count = 0
+    for root in roots():
+        running = {}
+        for proc in root.procs:
+            if re.match(r"codesys(control|edge)", os.path.basename(proc["exe"])):
+                running.setdefault(proc["exe"], []).append(proc["pid"])
+        packaged = []
+        for name in ("codesyscontrol", "codesysedge") if root.host else ():
+            version, location = package_version(name)
+            v = vtuple(version or "")
+            if not v:
+                continue
+            packaged.append(name)
+            count += 1
+            pids = [pid for exe in running if name in exe for pid in running[exe]]
+            verdict, detail = eval_codesys(v)
+            record(entry, "CODESYS runtime", version, location, verdict, detail, pids=pids)
+        # Not from a package, or inside a container: the process is all there is to see.
+        for exe in sorted(running):
+            if any(name in exe for name in packaged):
+                continue
+            count += 1
+            record(entry, "CODESYS runtime", "", exe, MANUAL,
+                   "A CODESYS runtime is running, but its version couldn't be read. Every "
+                   "Linux-based release before 4.24.0.0 is affected, so compare the version "
+                   "shown by your CODESYS tools.", root, running[exe])
+    return count
+
+
+def check_kernel():
+    entry, cve = "USB2Shell", ENTRIES["USB2Shell"]
+    release = read_text("/proc/sys/kernel/osrelease", 200).strip()
+    # Debian names the kernel by ABI; the upstream version is in the build string.
+    debian = re.search(r"Debian (\d+\.\d+\.\d+)", read_text("/proc/sys/kernel/version", 400))
+    version = debian.group(1) if debian else release
+    v = vtuple(version, 3)
+    if not v:
+        return 0
+    verdict, detail = eval_usb2shell(v, release)
+    modules = "/lib/modules/{}/".format(release)
+    drivers = sorted(glob.glob(modules + "kernel/drivers/usb/storage/usb-storage.ko*")
+                     + glob.glob(modules + "kernel/drivers/usb/storage/uas.ko*"))
+    if verdict == VULN:
+        # Distro kernels keep their version when they take the fix. The changelog of the
+        # package that owns the running kernel's modules shows it.
+        owned = (drivers or sorted(glob.glob(modules + "kernel/*/*.ko*"))
+                 or ["/boot/vmlinuz-" + release])[0]
+        verdict, detail = distro_check(verdict, detail, owned, cve, marker=KERNEL_FIX)
+    if verdict == VULN:
+        loaded = any(os.path.isdir("/sys/module/" + name) for name in ("usb_storage", "uas"))
+        builtin = re.search(r"/(usb-storage|uas)\.ko", read_text(modules + "modules.builtin"))
+        policy = [read_text(path, 8).strip()
+                  for path in glob.glob("/sys/bus/usb/devices/usb*/authorized_default")]
+        if os.path.isdir(modules) and not (loaded or builtin or drivers):
+            verdict, detail = SAFE, ("Affected kernel, but it has no USB storage driver "
+                                     "(usb-storage, uas), so a USB device can't reach the bug. "
+                                     "Update anyway.")
+        elif policy and all(value == "0" for value in policy):
+            verdict, detail = SAFE, ("Affected kernel, but new USB devices are not authorized by "
+                                     "default here (authorized_default is 0), so they are never "
+                                     "scanned. Update anyway.")
+        else:
+            detail += (" The attack needs physical access to a USB port. Until you update, "
+                       "USBGuard or usbcore.authorized_default=0 keeps new devices from being "
+                       "scanned.")
+    record(entry, "Linux kernel", version, "running kernel " + release, verdict, detail)
+    return 1
+
+
+GS_LIB_GLOBS = ["/usr/lib/*/libgs.so.*", "/usr/lib64/libgs.so.*", "/usr/lib/libgs.so.*",
+                "/usr/local/lib/libgs.so.*", "/usr/local/lib64/libgs.so.*"]
+
+
+def check_ghostscript():
+    entry, cve = "Upload2Shell", "CVE-2026-125396"
+    # Debian and Ubuntu changelogs name the patched procedure, not the CVE.
+    marker = ".putgstringcopy"
+    count = 0
+    for root in roots():
+        seen, versions = set(), set()
+        for pattern in GS_LIB_GLOBS:
+            for path in root_glob(root, pattern):
+                real = resolve_in(root.prefix, path)
+                match = re.search(r"libgs\.so\.(\d+\.\d+)$", real or "")
+                if not match or real in seen or not os.path.isfile(real):
+                    continue
+                seen.add(real)
+                versions.add(vtuple(match.group(1)))
+                count += 1
+                inner = real[len(root.prefix):]
+                verdict, detail = distro_check(*eval_ghostscript(vtuple(match.group(1))),
+                                               inner, cve, root, marker)
+                record(entry, "Ghostscript", match.group(1), inner, verdict, detail, root,
+                       root.lib_pids(real))
+        gs = shutil.which("gs") if root.host else None
+        match = re.match(r"\d+\.\d+(\.\d+)?", output([gs, "--version"]).strip()) if gs else None
+        # A gs whose version matches no library found above was built without the shared
+        # library, usually from source.
+        if match and vtuple(match.group(0), 2) not in versions:
+            count += 1
+            verdict, detail = distro_check(*eval_ghostscript(vtuple(match.group(0))),
+                                           gs, cve, root, marker)
+            record(entry, "Ghostscript", match.group(0), gs, verdict, detail, root)
+    return count
+
+
 STALE_LIBS = (("libbrotlidec", "Node2Shell"), ("libphp", "PHP2Shell"), ("mod_php", "PHP2Shell"),
-              ("libjvm", "Java2Shell"), ("libruby", "Ruby2Shell"))
+              ("libjvm", "Java2Shell"), ("libruby", "Ruby2Shell"), ("libgs.so", "Upload2Shell"))
 KIND_ENTRY = {"ruby": "Ruby2Shell", "nginx": "NGINX2Shell", "java": "Java2Shell",
               "node": "Node2Shell", "bun": "Node2Shell", "dotnet": "Node2Shell",
               "php": "PHP2Shell"}
@@ -1588,8 +1888,14 @@ CHECKS = [
      check_node2shell),
     ("PHP", ["PHP2Shell"], check_php),
     ("Plex Media Server", ["Plex2Shell"], check_plex),
-    ("WordPress", ["Comment2Shell", "WP2Shell"], check_wordpress),
+    ("WordPress", ["Comment2Shell", "Click2Shell", "Upload2Shell", "XSS2Shell", "WP2Shell"],
+     check_wordpress),
     ("Rails Active Storage", ["KindaRails2Shell"], check_rails),
+    ("vBulletin", ["vBulletin2Shell"], check_vbulletin),
+    ("CODESYS Control runtime", ["PLC2Shell"], check_codesys),
+    ("Linux kernel", ["USB2Shell"], check_kernel),
+    ("Ghostscript", ["Upload2Shell"], check_ghostscript),
+    ("Cacti", ["4HTTP2Shell"], check_cacti),
     ("Processes still running replaced files", ["restart needed"], check_stale),
 ]
 
@@ -1646,10 +1952,10 @@ def summary():
 
 LIMITS = ("This is a version check. Containers are covered only while they run, and their "
           "files are read rather than run, so a few versions can't be determined there. It "
-          "doesn't inspect stopped containers or images, self-contained .NET apps, or copies "
-          "of Brotli compiled into other programs. For OS packages on this host it reads the "
-          "package changelog to spot backported fixes, so it can't see a fix the changelog "
-          "doesn't name.")
+          "doesn't inspect stopped containers or images, self-contained .NET apps, copies of "
+          "Brotli or Ghostscript compiled into other programs, or firmware that embeds the "
+          "CODESYS runtime. For OS packages on this host it reads the package changelog to "
+          "spot backported fixes, so it can't see a fix the changelog doesn't name.")
 TOKENS = {VULN: "vulnerable", SAFE: "not_vulnerable", MANUAL: "manual_check"}
 
 
