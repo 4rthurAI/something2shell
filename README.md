@@ -19,22 +19,29 @@ The repo also holds [`something2shell_check.py`](something2shell_check.py), a sc
 
 ## Tracker
 
-Newest first. Status and KEV reflect the date above. "+3" after a CVE means three more CVEs, listed in the entry. Disclosed is the day the bug or its name went public, which can be later than the fix.
+Newest first. Status and KEV reflect the date above. "+3" after a CVE means three more CVEs, listed in the entry. Disclosed is the day the bug went public under its name, or the advisory date where the name came later from someone else. It can be later than the fix.
 
 | Name | Product | CVE | Disclosed | Status | CISA KEV added |
 |---|---|---|---|---|---|
 | [Escape2Shell](#escape2shell) | PHP | CVE-2026-128988 | 2026-12-17 | Public PoC | — |
 | [Oracle24Shell](#oracle24shell) | Oracle Database | CVE-2026-127507 | 2026-12-16 | Public PoC | — |
+| [IIS2Shell](#iis2shell) | Microsoft .NET Framework on IIS (NemesIIS) | CVE-2026-142748 | 2026-12-08 | **Exploited** | 2026-12-09 |
 | [PLC2Shell](#plc2shell) | CODESYS Control runtime | CVE-2026-127148 +13 | 2026-12-02 | Public PoC | — |
 | [vBulletin2Shell](#vbulletin2shell) | vBulletin | CVE-2026-137330 | 2026-12-01 | Public PoC | — |
 | [USB2Shell](#usb2shell) | Linux kernel | CVE-2026-98232 | 2026-11-30 | Patched | — |
+| [Composer2Shell](#composer2shell) | Composer (PHP) | No CVE (GHSA-374h-4mh9-7rpm) | 2026-11-30 | Public PoC | — |
 | [4HTTP2Shell](#4http2shell) | Cacti | No CVE (GHSA-5x85-g4vc-gq53) | 2026-11-26 | Public PoC (no fixed release) | — |
 | [Upload2Shell](#upload2shell) | Ghostscript; WordPress core | CVE-2026-125396 +1 | 2026-11-21 | Public PoC | — |
 | [Ruby2Shell](#ruby2shell) | Ruby | CVE-2026-132825 | 2026-11-18 | Public PoC | — |
 | [NGINX2Shell](#nginx2shell) | nginx / NGINX Plus | CVE-2026-123007 +4 | 2026-11-18 | Public PoC | — |
 | [Java2Shell](#java2shell) | OpenJDK and Java distributions | CVE-2026-114938 | 2026-11-17 | Public PoC | — |
 | [4EverAble2Shell](#4everable2shell) | N-able N-central / Apache Axis 1.x | CVE-2026-90436 (first stage) | 2026-11-12 | **Exploited** | 2026-11-18 |
+| [Fortinet2Shell](#fortinet2shell) | FortiClient (Windows, macOS) | CVE-2026-121529 | 2026-11-10 | Public PoC (unverified) | — |
+| [ICM2SHELL](#icm2shell) | SAP NetWeaver ICM / Web Dispatcher | CVE-2026-76964 +1 | 2026-11-10 | Patched | — |
 | [Able2Shell](#able2shell) | N-able N-central | CVE-2026-125883 +6 | 2026-11-09 | Public PoC | — |
+| [Gitea2Shell](#gitea2shell) | Gitea Runner | CVE-2026-73802 | 2026-11-09 | Public PoC | — |
+| [CWP2Shell](#cwp2shell) | Control Web Panel | CVE-2026-73695 +9 | 2026-11-03 | Public PoC | — |
+| [SIP2Shell](#sip2shell) | FreeSWITCH | CVE-2026-116779 | 2026-10-28 | **Exploited** | 2026-11-09 |
 | [Node2Shell](#node2shell) | Google Brotli (Node.js, Python, Bun, .NET, Envoy, Istio) | CVE-2026-111497 | 2026-10-21 | **Exploited** | 2026-10-27 |
 | [PHP2Shell](#php2shell) | PHP | CVE-2026-109618 +1 | 2026-10-20 | **Exploited** | 2026-10-26 |
 | [Plex2Shell](#plex2shell) | Plex Media Server | CVE-2026-96652 +3 | 2026-10-16 | **Exploited** | 2026-10-20 |
@@ -43,6 +50,7 @@ Newest first. Status and KEV reflect the date above. "+3" after a CVE means thre
 | [XSS2Shell](#xss2shell) | WordPress core | CVE-2026-64638 | 2026-08-06 | Public PoC | — |
 | [KindaRails2Shell](#kindarails2shell) | Ruby on Rails (Active Storage) | CVE-2026-66066 | 2026-07-29 | Public PoC | — |
 | [WP2Shell](#wp2shell) | WordPress core | CVE-2026-63030 +1 | 2026-07-17 | **Exploited** | 2026-07-21 |
+| [Mail2Shell](#mail2shell) | FreeScout | CVE-2026-28289 | 2026-03-03 | Public PoC | — |
 
 **Status**
 
@@ -51,6 +59,8 @@ Newest first. Status and KEV reflect the date above. "+3" after a CVE means thre
 - **Patched:** a fix is available. No public PoC and no known exploitation.
 
 A dash under KEV means the CVE is not in the [CISA KEV catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog), checked against catalog version 2026.12.23. Where sources disagree on status, the entry says so.
+
+**Not listed.** A bug gets an entry only if its finder, a vendor or a national CERT uses a "2Shell" name for it. The Joomla JCE flaw CVE-2026-48907 carries one, joomla2shell, only as a label in an attack tool, so it has no entry. It is in CISA KEV, so patch it all the same.
 
 ---
 
@@ -91,6 +101,20 @@ A malformed request to Oracle Database's XML DB service corrupts memory before a
 - **Mitigation:** Xint describes restricting TCP/1521 to trusted clients and turning off or blocking the `PRESENTATION=HTTP` path to XDB where nothing uses it. Datadog adds that the listener can hand connections to XDB on other ports, so limit every port on the database host, and remove XDB from the `DISPATCHERS` parameter if nothing uses it.
 - **Status:** public PoC. Third-party exploit code has been on GitHub since 2026-12-16, with ProbiusOfficial and dinosn among the publishers; Tenable has not verified it. Datadog Security Labs reproduced code execution on its own; Xint published a write-up and a demo without exploit code. Lupovis logged probes with the public exploit from 2026-12-16 and no successful exploitation as of 2026-12-17. Not in KEV.
 - **References:** [Oracle CSPU Dec 2026](https://www.oracle.com/security-alerts/cspudec2026.html) · [CVE record](https://www.cve.org/CVERecord?id=CVE-2026-127507) · [Xint](https://xint.io/blog/oracle24shell-remote-code-execution) · [ZDI-26-1268](https://www.zerodayinitiative.com/advisories/ZDI-26-1268/) · [Datadog Security Labs](https://securitylabs.datadoghq.com/articles/oracle24shell-pre-authentication-rce-oracle-database/) · [Tenable FAQ](https://www.tenable.com/blog/oracle24shell-cve-2026-127507-frequently-asked-questions-about-remote-code-execution)
+
+### IIS2Shell
+
+One crafted HTTP request, sent without an account, runs code on a Windows server that hosts classic ASP.NET on IIS. Better known as NemesIIS.
+
+- **CVE:** CVE-2026-142748. Found by Adam Kues of Searchlight Cyber, who named it NemesIIS; Microsoft and CISA use that name. "IIS2Shell" comes from a public exploit, and Duo's knowledge base, among others, has used it since.
+- **Affected:** .NET Framework 3.5 and 4.6.2 to 4.8.1 on Windows 10, Windows 11 and Windows Server 2016 to 2025. .NET 5 and later and .NET Core are not affected. Huntress notes that Windows Server 2012 and 2012 R2 get no update.
+- **Exposure:** an ASP.NET application on .NET Framework that allows runtime compilation. Searchlight Cyber confirmed it on a fresh Windows installation with IIS and ASP.NET enabled and the default website unchanged.
+- **Fixed in:** Microsoft's .NET Framework security updates of 2026-12-08; its advisory lists the update for each Windows version. The server has to restart: Microsoft says restarting IIS or recycling application pools isn't enough.
+- **Also install:** Microsoft's out-of-band Windows update of 2026-12-10 for CVE-2026-105519, a separate IIS flaw that is also exploited.
+- **Mitigation:** Microsoft published Azure WAF rules, meant to complement patching and not replace it. CISA says to rotate ASP.NET machine keys after patching.
+- **Status:** exploited. Microsoft had evidence of attacks by 2026-12-09 and reported a self-propagating worm on 2026-12-15; Huntress counted at least 3,722 servers hit by that day. VulnCheck published a PoC on 2026-12-08, according to Tenable. In KEV: added 2026-12-09, due 2026-12-12.
+- **Notes:** the detection script doesn't check this entry: it affects Windows only.
+- **References:** [Microsoft advisory](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-142748) · [CVE record](https://www.cve.org/CVERecord?id=CVE-2026-142748) · [Searchlight Cyber](https://www.slcyber.io/research/nemesiis) · [CISA alert](https://www.cisa.gov/news-events/alerts/2026/12/10/critical-vulnerabilities-impacting-aspnet-and-net-framework-require-immediate-patching) · [Microsoft Security blog](https://www.microsoft.com/en-us/security/blog/2026/12/11/critical-asp-net-iis-vulnerabilities-exploitation-mitigation-microsoft-defender-guidance/) · [Huntress](https://www.huntress.com/blog/nemesiis-exploitation-iis-aspnet) · [Duo](https://help.duo.com/s/article/9786)
 
 ### PLC2Shell
 
@@ -145,6 +169,25 @@ A crafted USB storage device makes the Linux kernel run a command as root. Not r
 - **Status:** patched. Drivesec showed a working exploit on video and published no exploit code; some press reports call that a public PoC. No exploitation reported.
 - **Notes:** severity sources disagree. Red Hat rates it Important (8.4, local), SUSE 6.8 and Amazon 5.7 (both physical).
 - **References:** [CVE record](https://www.cve.org/CVERecord?id=CVE-2026-98232) · [Drivesec](https://usb2shell.com/) · [Debian tracker](https://security-tracker.debian.org/tracker/CVE-2026-98232) · [Red Hat](https://access.redhat.com/security/cve/CVE-2026-98232) · [SUSE](https://www.suse.com/security/cve/CVE-2026-98232.html)
+
+### Composer2Shell
+
+Running Composer in a project folder that an attacker prepared runs the attacker's commands as the user who ran Composer. Local, not remote.
+
+- **CVE:** none; Orca says one is pending. The Composer advisory is GHSA-374h-4mh9-7rpm. Found and named by Roi Nisimi of Orca Security. It bypasses the fix for CVE-2024-24821.
+- **Affected:** Composer 2.2.23 to 2.2.32 and 2.7.0 to 2.11.2.
+- **Exposure:** all three have to be true.
+  - An affected version.
+  - A project folder whose `composer.json` and vendor directory someone else prepared or can write to.
+  - Composer run there without `--no-plugins` and without `--no-scripts`. Read-only commands such as `composer show`, `list`, `validate` and `outdated` are enough.
+- **Fixed in:** Composer 2.11.3 and 2.2.33 (2026-11-24).
+- **Also install:** Composer 2.11.4 or 2.2.34 (2026-12-09). 2.11.4 fixes GHSA-9hpw-685q-356f, where Composer 2.9.6 to 2.11.3 could run a project's PHP code even with both flags set.
+- **Distro packages:**
+  - Debian: bookworm (2.5.5-1+deb12u5) and trixie (2.8.8-1+deb13u4) were still vulnerable on 2026-12-24. Bookworm's version is outside the upstream range, but it carries the backported 2024 fix that this bug bypasses.
+  - Ubuntu: no update yet. Noble (2.7.1) and resolute (2.9.5) are in the affected range.
+- **Mitigation:** Orca says to run Composer with `--no-plugins` or `--no-scripts` in a project you don't control.
+- **Status:** public PoC: Orca's write-up of 2026-11-30 has a step-by-step reproduction. No exploitation reported. With no CVE, it can't be listed in KEV.
+- **References:** [Composer advisory GHSA-374h-4mh9-7rpm](https://github.com/composer/composer/security/advisories/GHSA-374h-4mh9-7rpm) · [Composer 2.11.3 changelog](https://getcomposer.org/changelog/2.11.3) · [Orca Security](https://orca.security/resources/research/composer2shell-the-php-package-manager-can-get-you-hacked-cvss-8-8/)
 
 ### 4HTTP2Shell
 
@@ -236,6 +279,38 @@ A second chain against N-able N-central, through its Legacy API, that worked on 
 - **Status:** exploited, to install cryptocurrency miners on 21 servers, 19 of them already on HF2. Disclosed with a PoC by Sean Bales. Rapid7 links a Metasploit module. In KEV: CVE-2026-90436 was added on 2026-11-18, due 2026-11-21.
 - **References:** [N-able remediation update](https://www.n-able.com/blog/n-able-vulnerability-remediation-update) · [HF3 release notes](https://status.n-able.com/2026/11/16/n-central-2026-4-hf3-release-notes/) · [Rapid7](https://www.rapid7.com/blog/post/etr-rapid7-detected-exploitation-of-cve-2026-90436-against-atlassian-confluence-data-center-n-able-n-central-also-exploited/) · [CISA KEV addition](https://www.cisa.gov/news-events/alerts/2026/11/18/cisa-adds-four-known-exploited-vulnerabilities-catalog)
 
+### Fortinet2Shell
+
+A web page that a user visits can send requests to a local FortiClient service and run code on that computer, where the FortiPAM component is installed.
+
+- **CVE:** CVE-2026-121529 (FG-IR-26-194). Found by Kevin Joensen of Baldur Security, who used the name, half in jest, when he announced it. Fortinet's advisory and Baldur's don't use it.
+- **Affected:** FortiClient for Windows and FortiClient Windows PAM 7.4.0 to 7.4.7 and 7.2.0 to 7.2.14, and FortiClient for Mac 7.4.0 to 7.4.7. Not affected: FortiClient 8.0, FortiClient for Mac 7.2, FortiClient Free VPN and the Standalone Mobility Agent.
+- **Exposure:** the FortiPAM service has to be installed, and the user has to visit a malicious web page.
+- **Fixed in:** FortiClient 7.4.8 (2026-07-29) and 7.2.15 (2026-08-10). Both shipped months before the advisory of 2026-11-10.
+- **Mitigation:** Fortinet says the FortiPAM service can be uninstalled.
+- **Status:** public PoC, unverified. Several GitHub repositories claim one, the first from googlesky on 2026-11-11; no research group has confirmed any, and Baldur Security published no exploit details. Fortinet lists it as not exploited. Not in KEV.
+- **Notes:**
+  - The detection script doesn't check this entry: the affected clients run on Windows and macOS only.
+  - Fortinet publishes 9.1, a score that includes temporal metrics. The base metrics alone give 9.6, the figure NVD shows.
+- **References:** [Fortinet FG-IR-26-194](https://fortiguard.fortinet.com/psirt/FG-IR-26-194) · [CVE record](https://www.cve.org/CVERecord?id=CVE-2026-121529) · [Baldur Security](https://baldur.dk/blog/CVE-2026-121529/)
+
+### ICM2SHELL
+
+A crafted sequence of WebSocket messages, sent without a login, corrupts memory in SAP's ICM or Web Dispatcher. It can crash the process, leak its memory or run commands as the SAP system account.
+
+- **CVEs:** CVE-2026-76964 (the ICM of SAP NetWeaver AS ABAP, SAP Note 3778530) and CVE-2026-89126 (SAP Web Dispatcher, SAP Note 3778556). Named by Onapsis Research Labs. nullFaktor calls the same bugs SAPBleed.
+- **Affected:**
+  - SAP lists kernel 7.53, 7.54, 7.77, 7.93, 9.16, 9.18 and 9.20, and for the Web Dispatcher also SAP HANA 2.00 and XS Advanced.
+  - Onapsis: any AS ABAP system on kernel 7.40 or later and any Web Dispatcher. Kernels out of maintenance, such as 7.40, 7.45, 7.49 and 7.89, are affected and may get no fix. Kernel 7.22 and AS Java are not affected.
+- **Exposure:** network access to the HTTP or HTTPS port is enough. WebSocket support is on by default.
+- **Fixed in:** SAP's security notes of 2026-11-10. Onapsis lists the fixed patch level for each kernel: 7.53 PL 1616, 7.54 PL 710, 7.77 PL 914, 9.16 PL 111, 9.18 PL 37 and 9.20 PL 11. On 7.93 a higher number is not always fixed: only the re-released PL 401 stack kernel and PL 420 or later have the fix, and PL 419 is still affected.
+- **Mitigation:** SAP Note 3778788, as Onapsis relays it: set `icm/HTTP/support_websocket_upgrade=FALSE` and restart, which turns off features that need WebSocket.
+- **Status:** patched. No public PoC: Onapsis gave SAP a working exploit and withholds the details, and nullFaktor published no PoC code. Onapsis had seen no exploitation. Not in KEV.
+- **Notes:**
+  - The detection script doesn't check this entry: the fix shows only in the SAP kernel's patch level.
+  - Sources disagree on who found it. Onapsis and nullFaktor each say they discovered and reported it; SAP credits both for that patch day without tying names to notes.
+- **References:** [SAP patch day, November 2026](https://support.sap.com/en/my-support/knowledge-base/security-notes-news/november-2026.html) · [CVE-2026-76964](https://www.cve.org/CVERecord?id=CVE-2026-76964) · [CVE-2026-89126](https://www.cve.org/CVERecord?id=CVE-2026-89126) · [Onapsis](https://onapsis.com/blog/icm2shell-cve-2026-76964-cve-2026-89126-sap-netweaver-web-dispatcher-threat-advisory/) · [nullFaktor](https://nullfaktor.com/blog/cve-2026-76964-cve-2026-89126-sapbleed?lang=en)
+
 ### Able2Shell
 
 A set of flaws in the N-able N-central server that chain into code execution as root.
@@ -250,6 +325,51 @@ A set of flaws in the N-able N-central server that chain into code execution as 
   - HF4 (build 2026.4.1.40) and later also update the bundled Java for [Java2Shell](#java2shell).
 - **Status:** public PoC; scanning observed. Sources disagree on exploitation: Safe Security reported no confirmed compromise as of 2026-11-12, while Hive Pro ties CVE-2026-125883 to the miner installs alongside CVE-2026-90436.
 - **References:** [N-able remediation update](https://www.n-able.com/blog/n-able-vulnerability-remediation-update) · [N-able on HF5](https://www.n-able.com/blog/continuing-to-strengthen-n-central-hotfix-5-now-available) · [2026.4.2 release notes](https://status.n-able.com/2026/12/14/n-central-2026-4-2-release-notes/) · [Rapid7](https://www.rapid7.com/blog/post/etr-critical-vulnerabilities-in-n-able-n-central-prompt-hosted-shutdown/) · [Tenable FAQ](https://www.tenable.com/blog/able2shell-frequently-asked-questions-for-reported-n-able-n-central-zero-day-vulnerabilities)
+
+### Gitea2Shell
+
+A user who can run a workflow on a Docker-based Gitea runner can pass container options that break out of the job container and run commands as root on the runner host.
+
+- **CVE:** CVE-2026-73802 (GHSA-x4q3-gcj3-m6cf). Reported by sn0x-sharma, who titled the write-up of 2026-11-09 "Gitea2shell". Gitea doesn't use the name. CVE-2026-58053, credited to ashdfrkl, describes what reads as the same flaw; neither record cites the other.
+- **Affected:** Gitea Runner, formerly act_runner, before 3.0.0.
+- **Exposure:** a Docker-backed runner shared between users or repositories, and an attacker who can submit a workflow through repository access, a fork or a branch push. Privileged mode doesn't have to be on.
+- **Fixed in:** Gitea Runner 3.0.0 (2026-07-31).
+- **Also install:** the current release, 6.2.1 (2026-12-16). Runner 5.0.0 dropped more container options.
+- **Mitigation:** Gitea documents no workaround.
+- **Status:** public PoC. One has been public since June 2026, before the fix; the record for CVE-2026-58053 points to it. The finder published another with the write-up. No exploitation reported. Not in KEV.
+- **Notes:** severity sources disagree. Gitea rates it Critical (9.9) and CISA 8.8.
+- **References:** [Gitea advisory GHSA-x4q3-gcj3-m6cf](https://github.com/go-gitea/gitea/security/advisories/GHSA-x4q3-gcj3-m6cf) · [CVE record](https://www.cve.org/CVERecord?id=CVE-2026-73802) · [Gitea Runner 3.0.0](https://blog.gitea.com/release-of-runner-3.0.0/) · [Finder's write-up](https://sn0xs-organization.gitbook.io/sn0x-order.org/bb-web-hunt/gitea2shell-sandbox-escape-to-host-rce)
+
+### CWP2Shell
+
+A chain of ten bugs in Control Web Panel ends in commands run as root. On builds before 1.12 it needs no login, only a valid hosting account name.
+
+- **CVEs:** CVE-2026-73695 to CVE-2026-73697, CVE-2026-77876 to CVE-2026-77881 and CVE-2026-104080. Found and named by Valentin Lobstein (Chocapikk) of VulnCheck.
+- **Affected:** Control Web Panel (CWP) before 1.29. The CVE records count every earlier build, which takes in the older 0.9.8.x numbering; VulnCheck tested build 1.8.
+  - Before 1.12: CVE-2026-73696
+  - Before 1.16: CVE-2026-73695, CVE-2026-73697, CVE-2026-77876, CVE-2026-77879 and CVE-2026-77880
+  - Before 1.29: CVE-2026-77877, CVE-2026-77878, CVE-2026-77881 and CVE-2026-104080
+- **Exposure:** the user panel on port 2083. From 1.12 to 1.28 the route to root still works for anyone with a hosting account.
+- **Fixed in:** CWP 1.29 (2026-10-31). VulnCheck confirmed all ten fixed in 1.30. The vendor's changelog names no CVE, and there is no vendor advisory.
+- **Also install:** CWP 2.0.87 (2026-12-23), which has more security fixes. The vendor is moving all servers to CWP 2.0.
+- **Mitigation:** VulnCheck says to keep the user panel (2083) and the admin panel (2031 and 2087) off the public internet, behind an allowlist.
+- **Status:** public PoC. VulnCheck's write-up of 2026-11-03 shows working requests, and im0xfay published a repository on 2026-11-12. VulnCheck lists CVE-2026-73695 in its own KEV database, without a date or details. None of the ten is in CISA KEV.
+- **Notes:** the highest score of a single CVE record is 8.8. VulnCheck scores the first, pre-login stage 9.8 and the whole chain 10.0.
+- **References:** [VulnCheck write-up](https://www.vulncheck.com/blog/control-web-panel-pre-auth-module-dispatch-rce) · [CVE record](https://www.cve.org/CVERecord?id=CVE-2026-73695) · [VulnCheck advisory](https://www.vulncheck.com/advisories/control-web-panel-cwp-path-traversal-via-services-users-index-php) · [CWP changelog](https://control-webpanel.com/changelog)
+
+### SIP2Shell
+
+A SIP text message that FreeSWITCH accepts can run FreeSWITCH API commands, operating system commands included, as the FreeSWITCH service account.
+
+- **CVE:** CVE-2026-116779 (GHSA-mg63-h38w-8p9p). Found by Örn Arnarson and Gunnlaugur. The name comes from a public exploit tool by DeathShotXD (2026-11-14); Sangoma and Italy's national CSIRT have used it since. SignalWire's advisory doesn't.
+- **Affected:** FreeSWITCH 1.11.2 and earlier. That includes every 1.10 release; no 1.10 release has the fix. Downstream, Sangoma's NSC session border controllers are affected before 3.0.28-41-GA and, on 4.x, before 4.0.7-78-GA; 2.3.x is end of life.
+- **Exposure:** the default configuration. Chat handling is on unless a SIP profile sets `enable-chat=false`. The attacker needs FreeSWITCH to accept one MESSAGE: any account on the profile will do, and none is needed where the stock `default` user, which has no password, is still there. The inbound ACL doesn't cover MESSAGE.
+- **Fixed in:** FreeSWITCH 1.11.3 (2026-08-28), two months before the advisory of 2026-10-28. Sangoma NSC 3.0.28-41-GA and 4.0.7-78-GA (2026-11-26).
+- **Also install:** FreeSWITCH 1.11.5 (2026-12-08), which SignalWire calls an important release with critical security fixes. No advisory for those is out yet.
+- **Mitigation:** SignalWire says to set `enable-chat=false` on every profile that doesn't need inbound SIP chat. `auth-messages` alone is not enough.
+- **Status:** exploited. SignalWire reports exploitation in the wild, and exploit code is public, the earliest from majidrahimi5020-lgtm (2026-11-01). In KEV: added 2026-11-09, due 2026-11-12.
+- **Notes:** Sangoma's mitigation page names 3.0.28-40-GA as the fixed build; its changelog and Italy's CSIRT say 3.0.28-41-GA.
+- **References:** [SignalWire advisory GHSA-mg63-h38w-8p9p](https://github.com/signalwire/freeswitch/security/advisories/GHSA-mg63-h38w-8p9p) · [CVE record](https://www.cve.org/CVERecord?id=CVE-2026-116779) · [FreeSWITCH 1.11.3](https://github.com/signalwire/freeswitch/releases/tag/v1.11.3) · [CSIRT Italia](https://www.acn.gov.it/portale/w/sangoma-aggiornamenti-di-sicurezza-per-nsc-session-border-controller) · [Sangoma](https://sangomakb.atlassian.net/wiki/spaces/SBC/pages/2209480882)
 
 ### Node2Shell
 
@@ -350,11 +470,25 @@ Two WordPress core bugs chain into code execution without an account.
 - **Status:** exploited; CrowdSec observed more than 62,000 attacking IP addresses. In KEV: both CVEs were added on 2026-07-21.
 - **References:** [Searchlight Cyber](https://www.slcyber.io/research/wp2shell-pre-authentication-rce-in-wordpress-core) · [Wordfence](https://www.wordfence.com/blog/2026/07/wp2shell-wordpress-exploit-technical-analysis-and-real-attack-data/) · [CrowdSec](https://www.crowdsec.net/vulntracking-report/cve-2026-63030-wordpress-wp2shell-active-exploitation)
 
+### Mail2Shell
+
+An email with a specially named attachment, sent to a mailbox that FreeScout reads, can plant a file that makes an Apache server run the attacker's code, with no login and no click. It needs Apache to run with `AllowOverride All`.
+
+- **CVE:** CVE-2026-28289 (GHSA-5gpc-65p8-ffwp). Found and named by Moshe Siman Tov Bustan and Nir Zadok of OX Security. It bypasses the fix for CVE-2026-27636.
+- **Affected:** FreeScout before 1.8.207.
+- **Exposure:** Apache with `AllowOverride All`, the setting FreeScout's own install guide uses. Then either a mailbox that FreeScout fetches, where the attacker needs no account, or a logged-in user who can upload attachments.
+- **Fixed in:** FreeScout 1.8.207 (2026-02-27).
+- **Also install:** FreeScout 1.8.256 (2026-12-19), the current release. Releases after 1.8.207 fixed more serious bugs that this tracker doesn't cover, CVE-2026-53595 and CVE-2026-53593 in 1.8.224 among them.
+- **Mitigation:** OX Security says to turn off `AllowOverride All` on the FreeScout server, even on a patched version.
+- **Status:** public PoC. FreeScout's advisory carries the reporters' steps to reproduce it, and ashrafzaryouh published a repository on 2026-03-05. No exploitation reported. Not in KEV.
+- **Notes:** severity sources disagree. The GitHub CNA scores it 10.0 and NVD 8.1.
+- **References:** [FreeScout advisory GHSA-5gpc-65p8-ffwp](https://github.com/freescout-help-desk/freescout/security/advisories/GHSA-5gpc-65p8-ffwp) · [CVE record](https://www.cve.org/CVERecord?id=CVE-2026-28289) · [OX Security](https://www.ox.security/blog/freescout-rce-cve-2026-28289/)
+
 ---
 
 ## Detection script
 
-[`something2shell_check.py`](something2shell_check.py) checks the host it runs on for every entry in the tracker. It finds components in their usual install locations, in what running processes are executing, and inside running containers. It then reads their versions and compares them with the fixed versions listed above.
+[`something2shell_check.py`](something2shell_check.py) checks the host it runs on for every entry in the tracker except three: IIS2Shell and Fortinet2Shell, which affect Windows (and, for FortiClient, macOS) only, and ICM2SHELL, where the fix shows only in the SAP kernel's patch level. It finds components in their usual install locations, in what running processes are executing, and inside running containers. It then reads their versions and compares them with the fixed versions listed above.
 
 **Requirements:** Linux and Python 3.6 or later. It uses only the standard library, so there is nothing to install.
 
@@ -389,17 +523,17 @@ Items the script found but can't judge are listed under **Needs a manual check**
 
 ```text
 $ sudo python3 something2shell_check.py
-something2shell detector 0.4.1  (tracker data 2026-12-24)
-Scanning this host for 20 tracked *2Shell vulnerabilities...
+something2shell detector 0.5.0  (tracker data 2026-12-24)
+Scanning this host for 25 tracked *2Shell vulnerabilities...
 
-[2/16] nginx / OpenResty  (NGINX2Shell)
+[2/21] nginx / OpenResty  (NGINX2Shell)
     - nginx 1.30.9 at /usr/sbin/nginx -> not vulnerable  [NGINX2Shell]  (running)
 ...
-[6/16] PHP  (PHP2Shell, Escape2Shell)
+[6/21] PHP  (PHP2Shell, Escape2Shell)
     - PHP 8.5.13 at /usr/local/bin/php -> not vulnerable  [PHP2Shell]
     - PHP 8.5.13 at /usr/local/bin/php -> VULNERABLE  [Escape2Shell]
 ...
-[13/16] Ghostscript  (Upload2Shell)
+[13/21] Ghostscript  (Upload2Shell)
     - Ghostscript 10.06 at /usr/lib/x86_64-linux-gnu/libgs.so.10.06 -> not vulnerable  [Upload2Shell]
       The upstream version is in the affected range, but the OS package
       libgs10:amd64 10.06.0~dfsg-3ubuntu1.2 lists the fix in its changelog
@@ -423,7 +557,7 @@ Scanning this host for 20 tracked *2Shell vulnerabilities...
 
 ### What it checks
 
-It runs 16 checks in order.
+It runs 21 checks in order.
 
 | # | Check | Tracker entries | Where it looks |
 |---|---|---|---|
@@ -442,13 +576,18 @@ It runs 16 checks in order.
 | 13 | Ghostscript | Upload2Shell | The Ghostscript library (`libgs.so`) in the usual library paths, otherwise `gs --version` |
 | 14 | Cacti | 4HTTP2Shell | `include/cacti_version` in the web folders, and the code that Cacti's fix adds |
 | 15 | Oracle Database | Oracle24Shell | Oracle homes listed in `/etc/oratab` or `$ORACLE_HOME`, under `/opt/oracle/product` and `/u01/app/oracle/product`, or used by a running database or listener |
-| 16 | Processes still running replaced files | All runtime entries | Running processes whose program or tracked library was replaced on disk after they started |
+| 16 | FreeSWITCH | SIP2Shell | `freeswitch` on PATH and in `/usr/local/freeswitch/bin`; the version from `freeswitch -version`, or from the `libfreeswitch` library where nothing is run |
+| 17 | FreeScout | Mail2Shell | `config/app.php` of a FreeScout install in the web folders |
+| 18 | Composer | Composer2Shell | `composer` and `composer.phar` on PATH, in `/usr/local/bin` and in each user's `~/.local/bin` and `~/bin`; the version is read from the file, or from the library file that Debian's package installs |
+| 19 | Control Web Panel | CWP2Shell | The panel's `version.php` under `/usr/local/cwpsrv/htdocs` |
+| 20 | Gitea Runner | Gitea2Shell | `gitea-runner` and `act_runner` on PATH and in `/usr/local/bin`; the build information inside the binary |
+| 21 | Processes still running replaced files | All runtime entries | Running processes whose program or tracked library was replaced on disk after they started |
 
 The **web folders** are `/var/www`, `/srv`, `/usr/share/nginx`, `/usr/share/wordpress`, `/usr/share/cacti`, `/opt`, `/home` and `/app`, searched up to 5 folders deep.
 
 Three things apply across the checks:
 
-- **Running processes.** Checks 1, 2, 3, 5 and 6 also pick up any matching program that a running process is executing, wherever it is installed. That catches runtimes bundled inside applications, such as the JDK that ships with Elasticsearch. Findings that are in use are marked `(running)`.
+- **Running processes.** Checks 1, 2, 3, 5, 6, 15, 16 and 20 also pick up any matching program that a running process is executing, wherever it is installed. That catches runtimes bundled inside applications, such as the JDK that ships with Elasticsearch. Findings that are in use are marked `(running)`.
 - **Running containers.** The script reads the filesystem of every running container and looks for the same components there. The kernel, N-central, Plex and CODESYS package checks look at the host only. Files inside a container are never run: the version is read from the file itself. Containers that give identical findings are reported once, with the others listed under "also in".
 - **Every user, when run as root.** Per-user installs (rbenv, RVM, nvm, Volta, Bun, `pip --user`, and virtualenvs kept by pipenv, Poetry, pyenv, pipx and conda) are searched in every home directory.
 
@@ -458,8 +597,8 @@ Three things apply across the checks:
 - **It doesn't run other users' files as root.** Under `sudo`, a program runs as root only if it and every folder above it belong to root and nobody else can write to them. Otherwise it runs as the owner of that file or folder, or as `nobody` when there is no single owner. Files inside containers are never run at all.
 - **Its only network traffic is loopback.** It makes at most two GET requests, both to `127.0.0.1` (the N-central and Plex checks). It ignores proxy settings and doesn't follow a redirect that leaves the loopback address.
 - **It reads distro backports from the package changelog.** Debian, Ubuntu and RHEL often patch a bug without changing the upstream version number. When a flagged file comes from a dpkg or rpm package, the script looks for the CVEs in that package's changelog. If all are named, the item is reported as not vulnerable; if only some are, it needs a manual check; if none are, it stays vulnerable. A fix that the changelog doesn't name can't be seen, and this check isn't done inside containers.
-- **Updated on disk isn't the same as running.** After an update, a process keeps the old code in memory until it restarts. Check 16 lists those processes.
-- **Some places are out of reach.** It doesn't inspect stopped containers or container images, self-contained .NET apps, copies of Brotli or Ghostscript compiled into other programs, or firmware that embeds the CODESYS runtime.
+- **Updated on disk isn't the same as running.** After an update, a process keeps the old code in memory until it restarts. Check 21 lists those processes.
+- **Some places are out of reach.** It doesn't inspect stopped containers or container images, self-contained .NET apps, copies of Brotli or Ghostscript compiled into other programs, firmware that embeds the CODESYS runtime, or appliances built on FreeSWITCH.
 
 <details>
 <summary>How each entry is judged, and what needs a manual check</summary>
@@ -478,6 +617,11 @@ Three things apply across the checks:
 | 4EverAble2Shell | The script can't tell whether the N-central Legacy API is turned on, so it flags any build before HF3 (2026.4.1.39). A patched server may also keep showing an old version number, so confirm against N-able's guidance. |
 | Able2Shell | By the seven tracked CVEs, fixed in build 2026.4.1.26. A build below 2026.4.2.8 gets a note to finish the update. |
 | Node2Shell | Many distro Node.js packages, Debian's and Ubuntu's among them, load the system Brotli library instead of bundling their own copy. The script detects this for each Node.js binary and reports it by that library's status. Manual check: pre-release .NET builds and .NET releases older than 6. |
+| Composer2Shell | By the version constant inside the Composer file, which is read and never run. Manual check: releases older than the advisory's range, because a distro package with the 2024 fix backported is affected too, and development builds. Copies of `composer.phar` kept inside project folders aren't searched. |
+| Gitea2Shell | By the build information that Go writes into the runner binary. Releases from 2.0.0 on carry no release number there, so the script compares the commit time with that of 3.0.0 and shows the build date. Manual check: a binary without build information. The script can't tell whether the runner uses Docker or who may submit workflows. |
+| CWP2Shell | By the version in the panel's `version.php`. |
+| SIP2Shell | By the FreeSWITCH version. The script doesn't read SIP profiles, so it can't see `enable-chat=false`, which closes the path on an affected version, or `enable-chat-api-proto`, which reopens it on a fixed one. The version string in the library was confirmed from FreeSWITCH's source, not on a real install. |
+| Mail2Shell | By the version in FreeScout's `config/app.php`. The script can't see whether Apache runs with `AllowOverride All`. |
 | WordPress entries | By the version in `wp-includes/version.php`. Manual check: pre-release builds. |
 | KindaRails2Shell | By the `activestorage` version in `Gemfile.lock`. Manual check: Rails 5.x and 6.x apps, which are affected only if they were set up to use libvips. |
 | Any entry | Manual check: a process that needs a restart, and a file in a container whose version can't be read without running it. |

@@ -26,7 +26,7 @@ try:
 except ImportError:  # not available on Windows
     pwd = None
 
-SCRIPT_VERSION = "0.4.1"
+SCRIPT_VERSION = "0.5.0"
 TRACKER_DATE = "2026-12-24"
 
 VULN = "VULNERABLE"
@@ -39,6 +39,7 @@ ENTRIES = {
     "PLC2Shell": "CVE-2026-127148",
     "vBulletin2Shell": "CVE-2026-137330",
     "USB2Shell": "CVE-2026-98232",
+    "Composer2Shell": "GHSA-374h-4mh9-7rpm, no CVE",
     "4HTTP2Shell": "GHSA-5x85-g4vc-gq53, no CVE",
     "Upload2Shell": "CVE-2026-125396, CVE-2026-65640",
     "Ruby2Shell": "CVE-2026-132825",
@@ -47,6 +48,10 @@ ENTRIES = {
     "Java2Shell": "CVE-2026-114938",
     "4EverAble2Shell": "CVE-2026-90436 (first stage)",
     "Able2Shell": "CVE-2026-125878 to CVE-2026-125883, CVE-2026-91000",
+    "Gitea2Shell": "CVE-2026-73802",
+    "CWP2Shell": "CVE-2026-73695 to CVE-2026-73697, CVE-2026-77876 to CVE-2026-77881, "
+                 "CVE-2026-104080",
+    "SIP2Shell": "CVE-2026-116779",
     "Node2Shell": "CVE-2026-111497",
     "PHP2Shell": "CVE-2026-109618, CVE-2026-109619",
     "Plex2Shell": "CVE-2026-96652, CVE-2026-96654, CVE-2026-96655, CVE-2026-96656",
@@ -55,9 +60,10 @@ ENTRIES = {
     "XSS2Shell": "CVE-2026-64638",
     "KindaRails2Shell": "CVE-2026-66066",
     "WP2Shell": "CVE-2026-63030, CVE-2026-60137",
+    "Mail2Shell": "CVE-2026-28289",
 }
 
-# Where to look for WordPress, vBulletin and Cacti installs and Rails apps (Gemfile.lock).
+# Where to look for WordPress, vBulletin, Cacti and FreeScout installs and Rails apps (Gemfile.lock).
 SEARCH_ROOTS = ["/var/www", "/srv", "/usr/share/nginx", "/usr/share/wordpress",
                 "/usr/share/cacti", "/opt", "/home", "/app"]
 SEARCH_DEPTH = 5
@@ -281,6 +287,8 @@ RUNTIME_KINDS = [
     ("php", re.compile(r"^(ls)?php(-fpm|-cgi)?[\d.]*$")),
     ("python", re.compile(r"^python[\d.]*$")),
     ("oracle", re.compile(r"^(oracle|tnslsnr)$")),
+    ("freeswitch", re.compile(r"^freeswitch$")),
+    ("gitea-runner", re.compile(r"^(gitea-runner|act_runner)([-_.].*)?$")),
 ]
 
 
@@ -368,7 +376,7 @@ def package_changelog(manager, pkg):
 
 
 def distro_check(verdict, detail, path, cves, root=None, marker=""):
-    wanted = re.findall(r"CVE-\d+-\d+", cves)
+    wanted = re.findall(r"CVE-\d+-\d+|GHSA(?:-\w{4}){3}", cves)
     if verdict != VULN or not (wanted or marker):
         return verdict, detail
     if root is not None and not root.host:
@@ -457,7 +465,7 @@ def file_in(root, path):
 def find_apps(root):
     if root.prefix in _APPS:
         return _APPS[root.prefix]
-    wordpress, lockfiles, venvs, vbulletin, cacti, seen = [], [], [], [], [], set()
+    wordpress, lockfiles, venvs, vbulletin, cacti, freescout, seen = [], [], [], [], [], [], set()
     cut = len(root.prefix)
     for search_root in SEARCH_ROOTS:
         top = resolve_in(root.prefix, search_root)
@@ -494,13 +502,17 @@ def find_apps(root):
             if (file_in(root, os.path.join(inner, "include/cacti_version"))
                     and file_in(root, os.path.join(inner, "include/global.php"))):
                 cacti.append(inner)
+            app = file_in(root, os.path.join(inner, "config/app.php"))
+            # Many Laravel apps have config/app.php; FreeScout's names its own website.
+            if app and "freescout_url" in read_text(app, 50000):
+                freescout.append(inner)
             depth = dirpath.count(os.sep) - base
             if depth >= SEARCH_DEPTH:
                 dirnames[:] = []
             else:
                 dirnames[:] = [d for d in dirnames
                                if d not in PRUNE_DIRS and not d.startswith(".")]
-    _APPS[root.prefix] = (wordpress, lockfiles, venvs, vbulletin, cacti)
+    _APPS[root.prefix] = (wordpress, lockfiles, venvs, vbulletin, cacti, freescout)
     return _APPS[root.prefix]
 
 
@@ -727,6 +739,12 @@ PHP_VERSION = r"\d+\.\d+\.\d+(?:(?:RC|alpha|beta)\d*|-dev)?"
 MARK_PHP = re.compile(rb"X-Powered-By: PHP/(" + PHP_VERSION.encode() + rb")")
 MARK_NODE = re.compile(rb"node-v(\d+\.\d+\.\d+)-headers")
 MARK_BUN = re.compile(rb"Bun/(\d+\.\d+\.\d+)(?![\d.])")
+# libfreeswitch carries its version as 1.11.3-release~64bit; git builds put a revision in between.
+MARK_FREESWITCH = re.compile(rb"(?<![\w.])(\d+\.\d+\.\d+)[^\0\s]{0,80}?~(?:64|32)bit")
+MARK_COMPOSER = re.compile(rb"const VERSION = '(\d+\.\d+\.\d+)[^']*';")
+# Go records a program's module version and the time of its commit inside the binary.
+MARK_RUNNER = re.compile(rb"mod\tgitea\.com/gitea/((?:act_)?runner\tv[^\t\n\0]{1,80})")
+MARK_GO_VCS_TIME = re.compile(rb"build\tvcs\.time=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)")
 MARK_RUBY = re.compile(rb"ruby (\d+\.\d+\.\d+)(?:p\d+)? \(\d{4}-\d\d-\d\d")
 MARK_RUBY_LIB = re.compile(rb"(libruby[\w.-]*\.so\.[\d.]*\d)")
 MARK_SHARED_BROTLI = re.compile(rb"(libbrotlidec\.so)")
@@ -1111,6 +1129,67 @@ def eval_oracle(v):
     return MANUAL, ("Oracle's advisory covers supported releases only, and this one isn't "
                     "listed. Xint found the same flaw as far back as 9.2, and an unsupported "
                     "release gets no fix, so move to a supported release." + listener)
+
+
+def eval_freeswitch(v):
+    if lt(v, (1, 11, 3)):
+        return VULN, ("Fixed in FreeSWITCH 1.11.3. Until you update, set enable-chat to false on "
+                      "every SIP profile that doesn't need inbound chat.")
+    return SAFE, ""
+
+
+def eval_freescout(v):
+    if lt(v, (1, 8, 207)):
+        return VULN, ("Fixed in FreeScout 1.8.207. The attack needs Apache with AllowOverride "
+                      "All, the setting FreeScout's own install guide uses.")
+    return SAFE, ""
+
+
+def eval_composer(v):
+    if in_range(v, (2, 2, 23), (2, 2, 33)) or in_range(v, (2, 7, 0), (2, 11, 3)):
+        return VULN, ("Fixed in Composer 2.11.3 and 2.2.33. Install 2.11.4 or 2.2.34, which also "
+                      "fix a second flaw. It matters only where Composer is run in a project "
+                      "folder that someone else prepared or can write to; it is not remote.")
+    if vcmp(v, (2, 11, 3)) >= 0 or in_range(v, (2, 2, 33), (2, 3)):
+        return SAFE, ""
+    return MANUAL, ("Older than the range in Composer's advisory. A distro package that "
+                    "backported the 2024 fix (CVE-2024-24821) is affected all the same, and a "
+                    "release without that fix has the older flaw. Update to Composer 2.11.4 or "
+                    "2.2.34.")
+
+
+def eval_cwp(v):
+    panels = (" Until you update, keep the user panel (port 2083) and the admin panel (2031, "
+              "2087) off the public internet.")
+    if lt(v, (1, 12)):
+        return VULN, ("Fixed in CWP 1.29. On this build the chain needs no login, only a valid "
+                      "account name." + panels)
+    if lt(v, (1, 29)):
+        return VULN, ("Fixed in CWP 1.29. On this build any hosting account can become root."
+                      + panels)
+    return SAFE, ""
+
+
+RUNNER_FIX = "20260731160927"  # commit time of Gitea Runner 3.0.0, as Go writes it
+
+
+def eval_gitea_runner(module, version, vcs_time):
+    # Returns the version to show, the verdict and the detail. Releases from 2.0.0 on carry
+    # no release number, only the commit time, so those are told apart by that time.
+    detail = ("Fixed in Gitea Runner 3.0.0. It matters where a Docker-based runner takes "
+              "workflows from users who aren't fully trusted.")
+    tagged = re.match(r"v(\d+\.\d+\.\d+)(\+\w+)?$", version)
+    pseudo = re.search(r"-0\.(\d{14})-", version)
+    stamp = pseudo.group(1) if pseudo else re.sub(r"\D", "", vcs_time)
+    if tagged:
+        old = module == "act_runner" or lt(vtuple(tagged.group(1)), (3, 0, 0))
+        return tagged.group(1), VULN if old else SAFE, detail if old else ""
+    if not stamp:
+        return "", MANUAL, ("Couldn't read the build information from the binary. Compare the "
+                            "output of gitea-runner --version with 3.0.0.")
+    shown = "build of {}-{}-{}".format(stamp[:4], stamp[4:6], stamp[6:8])
+    old = module == "act_runner" or stamp < RUNNER_FIX
+    return shown, VULN if old else SAFE, detail if old else ""
 
 
 # ---------------------------------------------------------------- checks
@@ -1952,11 +2031,119 @@ def check_oracle():
     return count
 
 
+FREESWITCH_LIB_GLOBS = ["/usr/lib/libfreeswitch.so.*", "/usr/lib/*/libfreeswitch.so.*",
+                        "/usr/lib64/libfreeswitch.so.*"]
+
+
+def check_freeswitch():
+    entry = "SIP2Shell"
+    count = 0
+    for root in roots():
+        for path, real, pids in find_runtime(root, "freeswitch", ["freeswitch"],
+                                             ["/usr/local/freeswitch/bin/freeswitch"]):
+            count += 1
+            match = re.search(r"FreeSWITCH version: (\d+\.\d+\.\d+)",
+                              output([path, "-version"]) if root.host else "")
+            version = match.group(1) if match else ""
+            if not version:
+                # The version string sits in the shared library: next to the binary in a
+                # source build, in the system library paths in a packaged one.
+                home = os.path.dirname(os.path.dirname(real[len(root.prefix):]))
+                libs = [lib for pattern in [home + "/lib/libfreeswitch.so.*"] + FREESWITCH_LIB_GLOBS
+                        for lib in root_glob(root, pattern)]
+                files = [real] + [file_in(root, lib) for lib in libs]
+                version = only(sorted({mark for name in files if name
+                                       for mark in scan_file(name, MARK_FREESWITCH)}))
+            if not version:
+                record(entry, "FreeSWITCH", "", path, MANUAL, cant_read(root), root, pids)
+                continue
+            verdict, detail = eval_freeswitch(vtuple(version))
+            record(entry, "FreeSWITCH", version, path, verdict, detail, root, pids)
+    return count
+
+
+def check_freescout():
+    entry = "Mail2Shell"
+    count = 0
+    for root in roots():
+        for install in find_apps(root)[5]:
+            count += 1
+            real = file_in(root, install + "/config/app.php")
+            match = re.search(r"'version'\s*=>\s*'(\d+(?:\.\d+)+)'", read_text(real) if real else "")
+            if not match:
+                record(entry, "FreeScout", "", install, MANUAL, "Couldn't read the version.", root)
+                continue
+            verdict, detail = eval_freescout(vtuple(match.group(1)))
+            record(entry, "FreeScout", match.group(1), install, verdict, detail, root)
+    return count
+
+
+def check_composer():
+    entry = "Composer2Shell"
+    count = 0
+    for root in roots():
+        for path, real, pids in find_runtime(
+                root, "composer", ["composer", "composer.phar"],
+                ["/usr/local/bin/composer*", "~/.local/bin/composer*", "~/bin/composer*"],
+                name_re=r"^composer\d?(\.phar)?$"):
+            count += 1
+            # A phar carries Composer's code, and so its version constant. The file is read,
+            # never run. Debian's package keeps the code in a separate library file.
+            version = only(scan_file(real, MARK_COMPOSER))
+            library = file_in(root, "/usr/share/php/Composer/Composer.php")
+            if not version and library and path == "/usr/bin/composer":
+                version = only(scan_file(library, MARK_COMPOSER))
+            if not version:
+                record(entry, "Composer", "", path, MANUAL,
+                       "Couldn't read the version from the file. Compare the output of "
+                       "composer --version with 2.11.3 and 2.2.33.", root, pids)
+                continue
+            verdict, detail = distro_check(*eval_composer(vtuple(version)), path, ENTRIES[entry], root)
+            record(entry, "Composer", version, path, verdict, detail, root, pids)
+    return count
+
+
+CWP_HOME = "/usr/local/cwpsrv/htdocs"
+
+
+def check_cwp():
+    entry = "CWP2Shell"
+    count = 0
+    for root in roots():
+        real = file_in(root, CWP_HOME + "/resources/admin/include/version.php")
+        if not real:
+            continue
+        count += 1
+        match = re.search(r'\$webpanel_version\s*=\s*"(\d+(?:\.\d+)+)"', read_text(real, 2000))
+        if not match:
+            record(entry, "Control Web Panel", "", CWP_HOME, MANUAL, "Couldn't read the version.", root)
+            continue
+        verdict, detail = eval_cwp(vtuple(match.group(1)))
+        record(entry, "Control Web Panel", match.group(1), CWP_HOME, verdict, detail, root)
+    return count
+
+
+def check_gitea_runner():
+    entry = "Gitea2Shell"
+    count = 0
+    for root in roots():
+        for path, real, pids in find_runtime(
+                root, "gitea-runner", ["gitea-runner", "act_runner"],
+                ["/usr/local/bin/gitea-runner*", "/usr/local/bin/act_runner*"]):
+            count += 1
+            module, _, version = only(scan_file(real, MARK_RUNNER)).partition("\t")
+            shown, verdict, detail = eval_gitea_runner(
+                module, version, only(scan_file(real, MARK_GO_VCS_TIME)))
+            record(entry, "Gitea Runner", shown, path, verdict, detail, root, pids)
+    return count
+
+
 STALE_LIBS = (("libbrotlidec", "Node2Shell"), ("libphp", "PHP2Shell"), ("mod_php", "PHP2Shell"),
               ("libjvm", "Java2Shell"), ("libruby", "Ruby2Shell"), ("libgs.so", "Upload2Shell"))
 KIND_ENTRY = {"ruby": "Ruby2Shell", "nginx": "NGINX2Shell", "java": "Java2Shell",
               "node": "Node2Shell", "bun": "Node2Shell", "dotnet": "Node2Shell",
-              "php": "PHP2Shell", "oracle": "Oracle24Shell"}
+              "php": "PHP2Shell", "oracle": "Oracle24Shell", "freeswitch": "SIP2Shell",
+              "gitea-runner": "Gitea2Shell"}
 
 
 def check_stale():
@@ -2001,6 +2188,11 @@ CHECKS = [
     ("Ghostscript", ["Upload2Shell"], check_ghostscript),
     ("Cacti", ["4HTTP2Shell"], check_cacti),
     ("Oracle Database", ["Oracle24Shell"], check_oracle),
+    ("FreeSWITCH", ["SIP2Shell"], check_freeswitch),
+    ("FreeScout", ["Mail2Shell"], check_freescout),
+    ("Composer", ["Composer2Shell"], check_composer),
+    ("Control Web Panel", ["CWP2Shell"], check_cwp),
+    ("Gitea Runner", ["Gitea2Shell"], check_gitea_runner),
     ("Processes still running replaced files", ["restart needed"], check_stale),
 ]
 
