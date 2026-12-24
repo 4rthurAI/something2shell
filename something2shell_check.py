@@ -26,14 +26,16 @@ try:
 except ImportError:  # not available on Windows
     pwd = None
 
-SCRIPT_VERSION = "0.3.0"
-TRACKER_DATE = "2026-12-04"
+SCRIPT_VERSION = "0.4.0"
+TRACKER_DATE = "2026-12-24"
 
 VULN = "VULNERABLE"
 SAFE = "not vulnerable"
 MANUAL = "manual check"
 
 ENTRIES = {
+    "Escape2Shell": "CVE-2026-128988",
+    "Oracle24Shell": "CVE-2026-127507",
     "PLC2Shell": "CVE-2026-127148",
     "vBulletin2Shell": "CVE-2026-137330",
     "USB2Shell": "CVE-2026-98232",
@@ -263,6 +265,7 @@ RUNTIME_KINDS = [
     ("dotnet", re.compile(r"^dotnet$")),
     ("php", re.compile(r"^(ls)?php(-fpm|-cgi)?[\d.]*$")),
     ("python", re.compile(r"^python[\d.]*$")),
+    ("oracle", re.compile(r"^(oracle|tnslsnr)$")),
 ]
 
 
@@ -875,24 +878,41 @@ def eval_dotnet(v):
     return MANUAL, "End-of-life .NET release that Microsoft's fix doesn't cover. Move to .NET 8, 9 or 10."
 
 
+# PHP's security releases of 2026-12-17, which fix Escape2Shell.
+PHP_DECEMBER = {(8, 2): (8, 2, 37), (8, 3): (8, 3, 38), (8, 4): (8, 4, 29), (8, 5): (8, 5, 14),
+                (8, 6): (8, 6, 1)}
+
+
 def eval_php(v):
     fixes = {(8, 2): (8, 2, 35), (8, 3): (8, 3, 36), (8, 4): (8, 4, 27), (8, 5): (8, 5, 12)}
-    latest = {(8, 2): (8, 2, 36), (8, 3): (8, 3, 37), (8, 4): (8, 4, 28), (8, 5): (8, 5, 13)}
     if lt(v, (5, 4, 0)):
         return MANUAL, "Older than 5.4, not covered by the advisories. Move to a supported release."
     branch = v[:2]
     if branch in fixes:
         if lt(v, fixes[branch]):
-            return VULN, ("Fixed in PHP {}. Install {} (released 2026-11-19), which fixes up "
-                          "to 18 more CVEs.".format(vstr(fixes[branch]), vstr(latest[branch])))
-        if lt(v, latest[branch]):
-            return SAFE, ("Consider PHP {} (2026-11-19), which fixes up to 18 more CVEs, some "
-                          "rated Critical (not tracked here).".format(vstr(latest[branch])))
+            return VULN, ("Fixed in PHP {}. Install {} (released 2026-12-17), which also fixes "
+                          "Escape2Shell.".format(vstr(fixes[branch]), vstr(PHP_DECEMBER[branch])))
         return SAFE, ""
     if vcmp(branch, (8, 5)) > 0:
         return SAFE, ""
     return VULN, ("End-of-life branch. Vulnerable unless your vendor applied PHP's official "
-                  "backport; move to PHP 8.2.36 or later.")
+                  "backport; move to PHP 8.2.37 or later.")
+
+
+def eval_escape2shell(v):
+    exposure = (" Exposure needs an app that passes untrusted data through escapeshellcmd(), "
+                "escapeshellarg() or the fifth argument of mail(), and a legacy multibyte "
+                "charset (GBK, GB18030, Big5, Shift_JIS) in PHP's locale or the shell's. Until "
+                "you update, keep both on a C or UTF-8 locale.")
+    branch = v[:2]
+    if branch in PHP_DECEMBER:
+        if lt(v, PHP_DECEMBER[branch]):
+            return VULN, "Fixed in PHP {}.".format(vstr(PHP_DECEMBER[branch])) + exposure
+        return SAFE, ""
+    if vcmp(branch, (8, 6)) > 0:
+        return SAFE, ""
+    return VULN, ("End-of-life branch with no upstream fix. Move to PHP 8.2.37 or later, or "
+                  "install your distro's update for CVE-2026-128988." + exposure)
 
 
 def eval_plex(v):
@@ -986,10 +1006,9 @@ def eval_vbulletin(v):
 
 def eval_codesys(v):
     if lt(v, (4, 24, 0, 0)):
-        return VULN, ("CODESYS names 4.24.0.0 as the fixed version for its Linux-based products. "
-                      "It was planned for December 2026, and no release was found on 2026-12-04. "
-                      "Until you can install it, restrict network access to the CODESYS online "
-                      "services.")
+        return VULN, ("Fixed in 4.24.0.0 of the Linux-based CODESYS products, released "
+                      "2026-12-17. Until you can install it, restrict network access to the "
+                      "CODESYS online services.")
     return SAFE, ""
 
 
@@ -1000,10 +1019,10 @@ def eval_cacti(v, patched):
         return SAFE, ("Carries Cacti's fix for GHSA-5x85-g4vc-gq53, which the version number "
                       "doesn't show.")
     return VULN, ("This copy lacks Cacti's fix for GHSA-5x85-g4vc-gq53. The fix is due in "
-                  "release 1.2.32, which wasn't out on 2026-12-04; until then apply Cacti's "
+                  "release 1.2.32, which wasn't out on {}; until then apply Cacti's "
                   "source patch for 1.2.31. Without a login the chain needs the guest account, "
                   "so set Guest User to \"No User\" under Console > Configuration > Settings > "
-                  "Authentication.")
+                  "Authentication.".format(TRACKER_DATE))
 
 
 # The upstream fix for CVE-2026-98232, as distro kernel changelogs list it.
@@ -1031,7 +1050,7 @@ def eval_usb2shell(v, release):
                           vstr(v), vstr(fixed), vstr(extended), rhel.group(2)))
     if v[:2] == (6, 4) and re.search(r"-15\d{4}\.", release):
         return VULN, ("SUSE lists its 6.4 kernels (SLE 15 SP6 and SP7) as affected. Its fix "
-                      "was still pending on 2026-12-04.")
+                      "was still pending on {}.".format(TRACKER_DATE))
     if lt(v, (6, 5)):
         return SAFE, "Older than Linux 6.5, which predates the bug."
     branch = v[:2]
@@ -1052,6 +1071,29 @@ def eval_ghostscript(v):
         return VULN, ("Fixed in Ghostscript 10.08.0. Reachable where a program passes untrusted "
                       "files to Ghostscript, such as ImageMagick, PHP Imagick or CUPS.")
     return SAFE, ""
+
+
+def eval_oracle(v):
+    # Oracle lists 19.3-19.32, 21.3-21.24 and 23.4.0-23.26.3 as affected.
+    ranges = {19: ((19, 3), (19, 33)), 23: ((23, 4), (23, 26, 4))}
+    listener = (" The flaw is reached through XML DB on the database listener, so until then "
+                "keep untrusted clients away from the listener (TCP/1521).")
+    if v[0] > 23:
+        return SAFE, ""
+    first, fixed = ranges.get(v[0], ((), ()))
+    if fixed and not lt(v, fixed):
+        return SAFE, ""
+    if fixed and not lt(v, first):
+        return VULN, ("Fixed in Oracle Database {}, part of Oracle's December 2026 Critical "
+                      "Security Patch Update.".format(vstr(fixed)) + listener)
+    if v[0] == 21:
+        return MANUAL, ("Oracle fixes 21.x with its December 2026 Critical Security Patch "
+                        "Update and names no fixed release for it, so the version can't show "
+                        "the fix. Compare the patches listed by opatch lsinventory with "
+                        "Oracle's advisory." + listener)
+    return MANUAL, ("Oracle's advisory covers supported releases only, and this one isn't "
+                    "listed. Xint found the same flaw as far back as 9.2, and an unsupported "
+                    "release gets no fix, so move to a supported release." + listener)
 
 
 # ---------------------------------------------------------------- checks
@@ -1329,12 +1371,14 @@ def check_ncentral():
     info("Looking for a local N-central web console at " + url)
     page = http_get(url)
     match = re.search(r"ncentralVersion[\"']?\s*[:=]\s*[\"']?(\d+(?:\.\d+)+)", page or "")
+    latest = ("Install N-central 2026.4.2 (2026.4.2.8), which needs 2026.4 HF5 (2026.4.1.57) "
+              "first.")
     if not match:
         if re.search(r"N-central", page or "", re.I):
             record("Able2Shell", "N-central", "", url, MANUAL,
                    "An N-central console answered, but its version couldn't be read from "
                    "the login page. Compare the build shown in the console with "
-                   "2026.4.1.40 (2026.4 HF4).")
+                   "2026.4.2.8 (2026.4.2).")
             return 1
         return 0
     version = match.group(1)
@@ -1343,16 +1387,18 @@ def check_ncentral():
              "against N-able's guidance.")
     if lt(v, (2026, 4, 1, 26)):
         record("Able2Shell", "N-central", version, url, VULN,
-               "Fixed in N-central 2026.4 HF2 (2026.4.1.26). Install HF4 (2026.4.1.40), "
-               "which replaces it." + stale)
+               "Fixed in N-central 2026.4 HF2 (2026.4.1.26). " + latest + stale)
+    elif lt(v, (2026, 4, 2, 8)):
+        record("Able2Shell", "N-central", version, url, SAFE,
+               "The seven tracked CVEs are fixed here. N-able says 2026.4.2 finishes the fixes "
+               "for the rest of the Able2Shell report. " + latest)
     else:
         record("Able2Shell", "N-central", version, url, SAFE)
     if lt(v, (2026, 4, 1, 39)):
         record("4EverAble2Shell", "N-central", version, url, VULN,
                "Exploitable when the Legacy API is enabled. N-central 2026.4 HF3 "
-               "(2026.4.1.39) removes the Legacy API permanently; install HF4 "
-               "(2026.4.1.40), which replaces it, and until then make sure the Legacy "
-               "API is turned off." + stale)
+               "(2026.4.1.39) removes the Legacy API permanently. " + latest + " Until then "
+               "make sure the Legacy API is turned off." + stale)
     else:
         record("4EverAble2Shell", "N-central", version, url, SAFE)
     return 1
@@ -1556,8 +1602,19 @@ PHP_MODULE_GLOBS = ["/usr/lib/apache2/modules/libphp*.so", "/usr/lib/apache2/mod
                     "/usr/libexec/apache2/libphp*.so"]
 
 
+PHP_RULES = (("PHP2Shell", eval_php), ("Escape2Shell", eval_escape2shell))
+
+
+def record_php(component, version, path, root, pids, unreadable):
+    for entry, rule in PHP_RULES:
+        if not version:
+            record(entry, component, "", path, MANUAL, unreadable, root, pids)
+            continue
+        verdict, detail = distro_check(*rule(vtuple(version)), path, ENTRIES[entry], root)
+        record(entry, component, version, path, verdict, detail, root, pids)
+
+
 def check_php():
-    entry, cve = "PHP2Shell", ENTRIES["PHP2Shell"]
     patterns = ["/usr/bin/php*", "/usr/sbin/php-fpm*", "/usr/local/bin/php*",
                 "/usr/local/sbin/php-fpm*", "/opt/remi/*/root/usr/bin/php",
                 "/opt/remi/*/root/usr/sbin/php-fpm", "/opt/plesk/php/*/bin/php",
@@ -1570,11 +1627,7 @@ def check_php():
             count += 1
             match = re.search(r"PHP (\d+\.\d+\.\d+)", output([path, "-v"]) if root.host else "")
             version = match.group(1) if match else only(scan_file(real, MARK_PHP))
-            if not version:
-                record(entry, "PHP", "", path, MANUAL, cant_read(root), root, pids)
-                continue
-            verdict, detail = distro_check(*eval_php(vtuple(version)), path, cve, root)
-            record(entry, "PHP", version, path, verdict, detail, root, pids)
+            record_php("PHP", version, path, root, pids, cant_read(root))
 
         # PHP built into the web server (mod_php). There may be no php binary at all,
         # so look for the module on disk and in what running processes have loaded.
@@ -1588,14 +1641,8 @@ def check_php():
                 continue
             seen.add(real)
             count += 1
-            pids = root.lib_pids(real)
-            version = only(scan_file(real, MARK_PHP))
-            if not version:
-                record(entry, "PHP (web server module)", "", path, MANUAL,
-                       "Couldn't read the PHP version from the module file.", root, pids)
-                continue
-            verdict, detail = distro_check(*eval_php(vtuple(version)), path, cve, root)
-            record(entry, "PHP (web server module)", version, path, verdict, detail, root, pids)
+            record_php("PHP (web server module)", only(scan_file(real, MARK_PHP)), path, root,
+                       root.lib_pids(real), "Couldn't read the PHP version from the module file.")
     return count
 
 
@@ -1848,11 +1895,52 @@ def check_ghostscript():
     return count
 
 
+ORACLE_HOME_GLOBS = ["/opt/oracle/product/*/*", "/u01/app/oracle/product/*/*",
+                     "/u01/app/oracle/product/*"]
+
+
+def check_oracle():
+    entry = "Oracle24Shell"
+    count = 0
+    for root in roots():
+        homes = [path for pattern in ORACLE_HOME_GLOBS for path in root_glob(root, pattern)]
+        oratab = file_in(root, "/etc/oratab")
+        # oratab lines read SID:ORACLE_HOME:Y.
+        homes += re.findall(r"^[^#:\s][^:\n]*:(/[^:\n]*)", read_text(oratab) if oratab else "", re.M)
+        if root.host and os.environ.get("ORACLE_HOME"):
+            homes.append(os.environ["ORACLE_HOME"])
+        # A running database or listener shows its home even when nothing else lists it.
+        homes += [os.path.dirname(os.path.dirname(proc["exe"])) for proc in root.procs
+                  if re.search(r"/bin/(oracle|tnslsnr)$", proc["exe"])]
+        seen = set()
+        for home in homes:
+            real = file_in(root, home.rstrip("/") + "/bin/oracle")
+            if not real or real in seen:
+                continue
+            seen.add(real)
+            count += 1
+            home = os.path.dirname(os.path.dirname(real))[len(root.prefix):]
+            pids = root.exe_pids(real)
+            tool = home + "/bin/oraversion"
+            # oraversion ships with 18c and later and prints the release with its update level.
+            version = output([tool, "-compositeVersion"]).strip() if root.host else ""
+            v = vtuple(version) if re.match(r"\d+(\.\d+)+$", version) else None
+            if not v:
+                record(entry, "Oracle Database", "", home, MANUAL,
+                       cant_read(root) + " Compare the release and the patches listed by opatch "
+                       "lsinventory with Oracle's December 2026 Critical Security Patch Update.",
+                       root, pids)
+                continue
+            verdict, detail = eval_oracle(v)
+            record(entry, "Oracle Database", version, home, verdict, detail, root, pids)
+    return count
+
+
 STALE_LIBS = (("libbrotlidec", "Node2Shell"), ("libphp", "PHP2Shell"), ("mod_php", "PHP2Shell"),
               ("libjvm", "Java2Shell"), ("libruby", "Ruby2Shell"), ("libgs.so", "Upload2Shell"))
 KIND_ENTRY = {"ruby": "Ruby2Shell", "nginx": "NGINX2Shell", "java": "Java2Shell",
               "node": "Node2Shell", "bun": "Node2Shell", "dotnet": "Node2Shell",
-              "php": "PHP2Shell"}
+              "php": "PHP2Shell", "oracle": "Oracle24Shell"}
 
 
 def check_stale():
@@ -1886,7 +1974,7 @@ CHECKS = [
     ("N-able N-central console", ["4EverAble2Shell", "Able2Shell"], check_ncentral),
     ("Brotli users: system library, Node.js, Bun, .NET, Python packages", ["Node2Shell"],
      check_node2shell),
-    ("PHP", ["PHP2Shell"], check_php),
+    ("PHP", ["PHP2Shell", "Escape2Shell"], check_php),
     ("Plex Media Server", ["Plex2Shell"], check_plex),
     ("WordPress", ["Comment2Shell", "Click2Shell", "Upload2Shell", "XSS2Shell", "WP2Shell"],
      check_wordpress),
@@ -1896,6 +1984,7 @@ CHECKS = [
     ("Linux kernel", ["USB2Shell"], check_kernel),
     ("Ghostscript", ["Upload2Shell"], check_ghostscript),
     ("Cacti", ["4HTTP2Shell"], check_cacti),
+    ("Oracle Database", ["Oracle24Shell"], check_oracle),
     ("Processes still running replaced files", ["restart needed"], check_stale),
 ]
 
