@@ -389,7 +389,7 @@ Items the script found but can't judge are listed under **Needs a manual check**
 
 ```text
 $ sudo python3 something2shell_check.py
-something2shell detector 0.4.0  (tracker data 2026-12-24)
+something2shell detector 0.4.1  (tracker data 2026-12-24)
 Scanning this host for 20 tracked *2Shell vulnerabilities...
 
 [2/16] nginx / OpenResty  (NGINX2Shell)
@@ -455,7 +455,7 @@ Three things apply across the checks:
 ### What it does and doesn't do
 
 - **It's read-only.** It runs version commands on the host and reads files. It sends no exploit payloads and changes nothing.
-- **It doesn't run other users' files as root.** Under `sudo`, a program that isn't owned by root is run as its owner instead. Files inside containers are never run at all.
+- **It doesn't run other users' files as root.** Under `sudo`, a program runs as root only if it and every folder above it belong to root and nobody else can write to them. Otherwise it runs as the owner of that file or folder, or as `nobody` when there is no single owner. Files inside containers are never run at all.
 - **Its only network traffic is loopback.** It makes at most two GET requests, both to `127.0.0.1` (the N-central and Plex checks). It ignores proxy settings and doesn't follow a redirect that leaves the loopback address.
 - **It reads distro backports from the package changelog.** Debian, Ubuntu and RHEL often patch a bug without changing the upstream version number. When a flagged file comes from a dpkg or rpm package, the script looks for the CVEs in that package's changelog. If all are named, the item is reported as not vulnerable; if only some are, it needs a manual check; if none are, it stays vulnerable. A fix that the changelog doesn't name can't be seen, and this check isn't done inside containers.
 - **Updated on disk isn't the same as running.** After an update, a process keeps the old code in memory until it restarts. Check 16 lists those processes.
@@ -466,7 +466,7 @@ Three things apply across the checks:
 
 | Entry | How the script judges it |
 |---|---|
-| Escape2Shell | By the PHP version. The script can't see which locale an application sets, or whether it passes untrusted data to the escaping functions. |
+| Escape2Shell, PHP2Shell | By the PHP version. Manual check: pre-release builds, such as a release candidate of a fixed version. For Escape2Shell the script can't see which locale an application sets, or whether it passes untrusted data to the escaping functions. |
 | Oracle24Shell | By the release that the home's own `oraversion` tool prints, which exists from 18c on. Manual check: every 21.x, because its fix is a patch with no release number; older releases that Oracle's advisory doesn't list; homes without `oraversion`; and homes inside containers, where nothing is run. This check was tested with stand-in files, not on a real Oracle installation. |
 | PLC2Shell | A Linux-based CODESYS runtime installed from a package is vulnerable below 4.24.0.0. Manual check: a runtime seen only as a running process. Runtimes inside a device maker's firmware are out of reach. |
 | vBulletin2Shell | Anything older than 6.2.2 is vulnerable. Manual check: 6.2.2 to 6.2.4, because the fix is a patch level that keeps the base version, and pre-release builds. vBulletin is closed source: the version file was confirmed on vBulletin 5 copies only, so check a 6.x forum by hand if the script doesn't list it. |

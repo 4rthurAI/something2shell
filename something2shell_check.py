@@ -26,7 +26,7 @@ try:
 except ImportError:  # not available on Windows
     pwd = None
 
-SCRIPT_VERSION = "0.4.0"
+SCRIPT_VERSION = "0.4.1"
 TRACKER_DATE = "2026-12-24"
 
 VULN = "VULNERABLE"
@@ -70,6 +70,8 @@ NOTES = []  # limits of this particular scan, shown in the summary and in JSON
 COLOR = False
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 NOBODY = (65534, 65534)
+PRERELEASE = ("Pre-release build. The version number alone can't show whether it has the fix, "
+              "so update to a stable release.")
 
 
 # ---------------------------------------------------------------- output
@@ -149,20 +151,28 @@ def record(entry, component, version, location, verdict, detail="", root=None, p
 # ---------------------------------------------------------------- helpers
 
 def drop_to(path):
+    # Under sudo a file runs as root only if it and every folder above it belong to root and
+    # nobody else can write to them. Otherwise whoever controls the path could swap the file,
+    # so it runs as that owner, or as nobody when there is no single owner to pick.
     if not IS_ROOT:
         return None
-    real = os.path.realpath(path)
+    owner = None
+    part = os.path.realpath(path)
     try:
-        for target in (path, real, os.path.dirname(os.path.abspath(path)),
-                       os.path.dirname(real)):
-            meta = os.lstat(target)
+        while True:
+            meta = os.lstat(part)
             if meta.st_uid != 0:
-                return meta.st_uid, meta.st_gid
-            if not stat.S_ISLNK(meta.st_mode) and meta.st_mode & 0o022:
+                if owner and owner[0] != meta.st_uid:
+                    return NOBODY
+                owner = owner or (meta.st_uid, meta.st_gid)
+            elif meta.st_mode & 0o022 and not meta.st_mode & stat.S_ISVTX:
+                # A sticky folder such as /tmp is fine: only an entry's owner can replace it.
                 return NOBODY
+            if part == os.path.dirname(part):
+                return owner
+            part = os.path.dirname(part)
     except OSError:
         return NOBODY
-    return None
 
 
 def switch_user(uid, gid):
@@ -176,7 +186,12 @@ def switch_user(uid, gid):
 def run(cmd, timeout=15):
     env = dict(os.environ, LC_ALL="C", LANG="C")
     extra = {}
-    drop = drop_to(shutil.which(cmd[0]) or cmd[0])
+    found = shutil.which(cmd[0])
+    if not found:
+        return 1, ""
+    # Run the resolved file, so a link that is swapped after the ownership check changes nothing.
+    real = os.path.realpath(found)
+    drop = drop_to(real)
     if drop:
         extra["preexec_fn"] = switch_user(*drop)
         try:
@@ -185,9 +200,9 @@ def run(cmd, timeout=15):
         except (KeyError, AttributeError):
             env.update(HOME="/", USER="nobody", LOGNAME="nobody")
     try:
-        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=timeout, cwd="/",
-                              env=env, **extra)
+        proc = subprocess.run(cmd, executable=real, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+                              cwd="/", env=env, **extra)
     except (OSError, subprocess.SubprocessError, ValueError):
         return 1, ""
     return proc.returncode, (proc.stdout + proc.stderr).decode("utf-8", "replace")
@@ -707,7 +722,9 @@ MARK_NGINX = re.compile(rb"((?:nginx|openresty)/\d+\.\d+\.\d+(?:\.\d+)?)(?![\d.]
 MARK_NGINX_PLUS = re.compile(rb"\((nginx-plus-[\w-]+)\)")
 MARK_NGINX_CONF = re.compile(rb"--conf-path=([^\s\0']+)")
 MARK_NGINX_PREFIX = re.compile(rb"--prefix=([^\s\0']+)")
-MARK_PHP = re.compile(rb"X-Powered-By: PHP/(\d+\.\d+\.\d+)")
+# A PHP version with its pre-release tag, as in 8.4.0RC1 or 8.6.0-dev.
+PHP_VERSION = r"\d+\.\d+\.\d+(?:(?:RC|alpha|beta)\d*|-dev)?"
+MARK_PHP = re.compile(rb"X-Powered-By: PHP/(" + PHP_VERSION.encode() + rb")")
 MARK_NODE = re.compile(rb"node-v(\d+\.\d+\.\d+)-headers")
 MARK_BUN = re.compile(rb"Bun/(\d+\.\d+\.\d+)(?![\d.])")
 MARK_RUBY = re.compile(rb"ruby (\d+\.\d+\.\d+)(?:p\d+)? \(\d{4}-\d\d-\d\d")
@@ -1610,7 +1627,10 @@ def record_php(component, version, path, root, pids, unreadable):
         if not version:
             record(entry, component, "", path, MANUAL, unreadable, root, pids)
             continue
-        verdict, detail = distro_check(*rule(vtuple(version)), path, ENTRIES[entry], root)
+        verdict, detail = rule(vtuple(version))
+        if verdict == SAFE and re.search("[a-z]", version, re.I):
+            verdict, detail = MANUAL, PRERELEASE
+        verdict, detail = distro_check(verdict, detail, path, ENTRIES[entry], root)
         record(entry, component, version, path, verdict, detail, root, pids)
 
 
@@ -1625,7 +1645,7 @@ def check_php():
         for path, real, pids in find_runtime(root, "php", ["php", "php-fpm", "php-cgi", "lsphp"],
                                              patterns, name_re=r"^(ls)?php(-fpm|-cgi)?[\d.]*$"):
             count += 1
-            match = re.search(r"PHP (\d+\.\d+\.\d+)", output([path, "-v"]) if root.host else "")
+            match = re.search(r"PHP (" + PHP_VERSION + ")", output([path, "-v"]) if root.host else "")
             version = match.group(1) if match else only(scan_file(real, MARK_PHP))
             record_php("PHP", version, path, root, pids, cant_read(root))
 
@@ -1694,9 +1714,7 @@ def check_wordpress():
                     verdict, detail = eval_wp_backported(entry, v)
                     cves = WP_BACKPORTED[entry][0]
                 if prerelease and verdict == SAFE:
-                    verdict, detail = MANUAL, ("Pre-release build. The version number alone can't "
-                                               "show whether it has the fix, so update to a "
-                                               "stable release.")
+                    verdict, detail = MANUAL, PRERELEASE
                 verdict, detail = distro_check(verdict, detail, version_file, cves, root)
                 record(entry, "WordPress", version, install, verdict, detail, root)
     return count
@@ -1749,9 +1767,7 @@ def check_vbulletin():
             if verdict == MANUAL and re.search(r"Patch Level [1-9]", match.group(1)):
                 verdict, detail = SAFE, ""
             elif verdict == SAFE and re.search(r"alpha|beta|rc", match.group(1), re.I):
-                verdict, detail = MANUAL, ("Pre-release build. The version number alone can't "
-                                           "show whether it has the fix, so update to a stable "
-                                           "release.")
+                verdict, detail = MANUAL, PRERELEASE
             record(entry, "vBulletin", match.group(1), install, verdict, detail, root)
     return count
 
